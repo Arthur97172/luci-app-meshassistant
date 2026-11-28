@@ -1160,8 +1160,9 @@ async function run() {
 		lib.eq(t.view.status.rows[0].ips, [], 'rows without IP data carry an empty list');
 		lib.eq(t.view.status.rows[0].hostname, '',
 			'rows without an announcement carry no hostname');
-		lib.eq(t.registry.reads, [ '/tmp/meshassistant_peers', '/tmp/meshassistant.log' ],
-			'view reads the peer announcement and run log files');
+		lib.eq(t.registry.reads,
+			[ '/tmp/meshassistant_peers', '/tmp/meshassistant.log', '/etc/board.json' ],
+			'view reads the peer announcement, run log and board files');
 
 		await o._btn_reapply.onclick({});
 		const callsBeforeConfirm = t.registry.calls.length;
@@ -2073,6 +2074,49 @@ async function run() {
 			['lan2', 'lan2'],
 			['lan3', 'lan3']
 		], 'a saved port is kept even when it is no longer in the LAN bridge');
+	}
+
+	{
+		/*
+		 * SBE1V1K: eth0 is a board-declared LAN port kept out of the
+		 * bridge's UCI port list and attached in the kernel.  It must be
+		 * offered, while a board port owned by the WAN stays hidden.
+		 */
+		const t = loadView({
+			devices: DEVICES,
+			execReply: { code: 0, stdout: '' },
+			networkSections: [
+				{
+					'.name': '@device[0]', '.type': 'device',
+					name: 'br-lan', type: 'bridge',
+					ports: [ 'eth2', 'eth3' ]
+				},
+				{ '.name': 'lan', '.type': 'interface', device: 'br-lan' },
+				{ '.name': 'wan', '.type': 'interface', device: 'eth1' }
+			],
+			uciValues: {
+				network: { lan: { device: 'br-lan' } },
+				meshassistant: { config: { wired_backhaul: 'none' } }
+			},
+			files: {
+				'/etc/board.json': JSON.stringify({
+					network: {
+						lan: { device: 'br-lan', devices: [ 'eth2', 'eth3', 'eth0' ] },
+						wan: { device: 'eth1', devices: [ 'eth1' ] }
+					}
+				})
+			}
+		});
+
+		await t.view.load();
+		await t.view.render();
+
+		lib.eq(t.registry.options.wired_backhaul.values, [
+			['none', 'None (wireless backhaul only)'],
+			['eth2', 'eth2'],
+			['eth3', 'eth3'],
+			['eth0', 'eth0']
+		], 'board-declared LAN ports outside the bridge are offered (SBE1V1K eth0)');
 	}
 
 	{

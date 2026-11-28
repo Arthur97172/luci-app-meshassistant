@@ -860,6 +860,49 @@ wired_link_speed() {
     printf '%s\n' "$speed"
 }
 
+# netdev name of the LAN bridge (normally br-lan), for kernel-level membership
+# changes that must not go through netifd.
+lan_bridge_name() {
+    local section name
+    section=$(lan_bridge_section)
+    [ -n "$section" ] || return 1
+    name=$(uci -q get "network.$section.name")
+    [ -n "$name" ] || name=br-lan
+    printf '%s\n' "$name"
+}
+
+# Upper-device name of a netdev (br-lan, bat0, ...); empty when unmastered.
+netdev_master() {
+    local master
+    master=$(readlink -f "$MESHASSISTANT_SYS_CLASS_NET/$1/master" 2>/dev/null)
+    [ -n "$master" ] || return 1
+    printf '%s\n' "${master##*/}"
+}
+
+# Ethernet ports the board declares as LAN members.  board.json is generated
+# by board.d at first boot; on the SBE1V1K it lists eth0 even though the
+# firmware keeps eth0 out of br-lan's UCI port list.
+board_lan_ports() {
+    local file="${MESHASSISTANT_BOARD_JSON:-/etc/board.json}" devs
+    [ -r "$file" ] || return 1
+    command -v jsonfilter >/dev/null 2>&1 || return 1
+    devs=$(jsonfilter -i "$file" -e '@.network.lan.devices[*]' 2>/dev/null)
+    [ -n "$devs" ] || devs=$(jsonfilter -i "$file" -e '@.network.lan.device' 2>/dev/null)
+    [ -n "$devs" ] || return 1
+    printf '%s\n' "$devs"
+}
+
+# A LAN port the bridge does not list in UCI.  It must be attached to bat0
+# outside netifd; netifd owning it would tear it down and, on the SBE1V1K,
+# trigger the RTL8261N fake loopback.
+is_external_lan_port() {
+    local port="$1" dev
+    for dev in $(board_lan_ports); do
+        [ "$dev" = "$port" ] && return 0
+    done
+    return 1
+}
+
 wired_port_is_usable() {
     local port="$1" section dev ifn ports lan_section
 
@@ -886,17 +929,20 @@ wired_port_is_usable() {
     done
 
     # Reapplying the same port: it is already the dedicated hardif.
-    if [ "$(uci -q get network.mesh_wired.device)" = "$port" ]; then
+    if [ "$(uci -q get network.mesh_wired.device)" = "$port" ] ||
+       [ "$(uci -q get meshassistant.config.wired_backhaul_external_dev)" = "$port" ]; then
         return 0
     fi
 
     # A new port must be a member of the LAN bridge and of no other bridge.
+    # Ports the board declares as LAN members may live outside the bridge's
+    # UCI port list; those are attached to bat0 outside netifd instead.
     lan_section=$(lan_bridge_section)
     [ -n "$lan_section" ] || return 1
     ports=$(uci -q get "network.$lan_section.ports")
     case " $ports " in
         *" $port "*) ;;
-        *) return 1 ;;
+        *) is_external_lan_port "$port" || return 1 ;;
     esac
 
     for section in $(uci show network 2>/dev/null \
@@ -912,7 +958,9 @@ wired_port_is_usable() {
 }
 
 remove_wired_backhaul() {
-    local port restore
+    local port restore external bridge master
+
+    external=$(uci -q get meshassistant.config.wired_backhaul_external_dev)
     port=$(uci -q get network.mesh_wired.device)
     [ -z "$port" ] && port=$(uci -q get meshassistant.config.wired_backhaul_restore_port)
     restore=$(uci -q get meshassistant.config.wired_backhaul_bridge_removed)
@@ -920,6 +968,27 @@ remove_wired_backhaul() {
     if uci -q get network.mesh_wired >/dev/null; then
         uci -q del network.mesh_wired
         echo "Removed the wired backhaul interface."
+    fi
+
+    if [ -n "$external" ]; then
+        # The port was attached to bat0 outside netifd.  Detach it there and
+        # hand it back to the LAN bridge at the kernel level; adding it to the
+        # bridge's UCI ports would hand it to netifd, which this mode avoids.
+        master=$(netdev_master "$external")
+        if [ "$master" = bat0 ]; then
+            batctl meshif bat0 interface -M del "$external" 2>/dev/null ||
+                ip link set dev "$external" nomaster 2>/dev/null
+        fi
+        if [ "$(uci -q get meshassistant.config.wired_backhaul_external_restore)" = 1 ]; then
+            bridge=$(lan_bridge_name)
+            if [ -n "$bridge" ]; then
+                ip link set dev "$external" up 2>/dev/null
+                ip link set dev "$external" master "$bridge" 2>/dev/null
+                echo "Returned '$external' to the LAN bridge."
+            fi
+        fi
+        uci -q del meshassistant.config.wired_backhaul_external_dev
+        uci -q del meshassistant.config.wired_backhaul_external_restore
     fi
 
     if [ "$restore" = 1 ] && [ -n "$port" ]; then
@@ -931,7 +1000,7 @@ remove_wired_backhaul() {
 }
 
 apply_wired_backhaul() {
-    local port section ports speed
+    local port section ports speed cur_device cur_external bridge
 
     if ! port=$(wired_backhaul_port); then
         remove_wired_backhaul
@@ -939,8 +1008,11 @@ apply_wired_backhaul() {
     fi
 
     # Give the previous port back to the LAN bridge when the selection
-    # changes; the new port is removed below.
-    if [ "$(uci -q get network.mesh_wired.device)" != "$port" ]; then
+    # changes; the new port is claimed below.  Reapplying the same port must
+    # not detach and reattach it, which would flap the batman hardif.
+    cur_device=$(uci -q get network.mesh_wired.device)
+    cur_external=$(uci -q get meshassistant.config.wired_backhaul_external_dev)
+    if [ "$cur_device" != "$port" ] && [ "$cur_external" != "$port" ]; then
         remove_wired_backhaul
     fi
 
@@ -951,17 +1023,37 @@ apply_wired_backhaul() {
     fi
 
     section=$(lan_bridge_section)
-    if [ -n "$section" ]; then
-        ports=$(uci -q get "network.$section.ports")
-        case " $ports " in
-            *" $port "*)
-                uci del_list "network.$section.ports=$port"
-                uci set meshassistant.config.wired_backhaul_bridge_removed=1
-                uci set meshassistant.config.wired_backhaul_restore_port="$port"
-                echo "Removed '$port' from the LAN bridge for wired backhaul."
-                ;;
-        esac
-    fi
+    ports=""
+    [ -n "$section" ] && ports=$(uci -q get "network.$section.ports")
+    case " $ports " in
+        *" $port "*)
+            uci del_list "network.$section.ports=$port"
+            uci set meshassistant.config.wired_backhaul_bridge_removed=1
+            uci set meshassistant.config.wired_backhaul_restore_port="$port"
+            echo "Removed '$port' from the LAN bridge for wired backhaul."
+            ;;
+        *)
+            if is_external_lan_port "$port"; then
+                # Attach the port to bat0 after the network reload, outside
+                # netifd; no UCI interface may own it.
+                if uci -q get network.mesh_wired >/dev/null; then
+                    uci -q del network.mesh_wired
+                fi
+                if [ "$cur_external" != "$port" ]; then
+                    uci set meshassistant.config.wired_backhaul_external_dev="$port"
+                    bridge=$(lan_bridge_name)
+                    if [ -n "$bridge" ] &&
+                       [ "$(netdev_master "$port")" = "$bridge" ]; then
+                        uci set meshassistant.config.wired_backhaul_external_restore=1
+                    else
+                        uci -q del meshassistant.config.wired_backhaul_external_restore
+                    fi
+                fi
+                echo "Wired backhaul enabled on '$port' (attached outside netifd)."
+                return 0
+            fi
+            ;;
+    esac
 
     uci set network.mesh_wired=interface
     uci set network.mesh_wired.proto='batadv_hardif'
@@ -973,6 +1065,64 @@ apply_wired_backhaul() {
         uci set network.mesh_wired.throughput_override="${speed}mbit"
     fi
     echo "Wired backhaul enabled on '$port'."
+}
+
+# Attach the external wired-backhaul port to bat0.  Called after the network
+# reload, when bat0 exists.  The port is not owned by netifd: the firmware's
+# eth0-lan-attach keeps it out of br-lan's UCI ports and leaves it alone once
+# it is enslaved to bat0.  batman-adv adds/removes the hardif without opening
+# or closing the netdev, so the RTL8261N PHY is not suspended.
+apply_external_backhaul() {
+    local port bridge speed i
+
+    port=$(uci -q get meshassistant.config.wired_backhaul_external_dev)
+    [ -n "$port" ] || return 0
+
+    if [ ! -d "$MESHASSISTANT_SYS_CLASS_NET/bat0" ]; then
+        # netifd creates bat0 during the reload; on slow boots it can trail
+        # the reload call by a second or two.
+        i=0
+        while [ ! -d "$MESHASSISTANT_SYS_CLASS_NET/bat0" ] && [ "$i" -lt 5 ]; do
+            sleep 1
+            i=$((i + 1))
+        done
+    fi
+    if [ ! -d "$MESHASSISTANT_SYS_CLASS_NET/bat0" ]; then
+        echo "Warning: bat0 is not up; '$port' was not attached to the wired backhaul."
+        return 1
+    fi
+
+    [ "$(netdev_master "$port")" = bat0 ] && return 0
+
+    # A bridge port owns the rx_handler, so batman-adv cannot take the port
+    # until it is detached.  The netdev itself stays up throughout.
+    bridge=$(lan_bridge_name)
+    if [ -n "$bridge" ] && [ "$(netdev_master "$port")" = "$bridge" ]; then
+        ip link set dev "$port" nomaster 2>/dev/null
+    fi
+    ip link set dev "$port" up 2>/dev/null
+
+    # The firmware attach helper may have raced us back into the bridge.
+    i=0
+    while [ "$i" -lt 3 ]; do
+        if batctl meshif bat0 interface -M add "$port" 2>/dev/null &&
+           [ "$(netdev_master "$port")" = bat0 ]; then
+            echo "Attached '$port' to bat0 for wired backhaul."
+            break
+        fi
+        ip link set dev "$port" nomaster 2>/dev/null
+        i=$((i + 1))
+        [ "$i" -lt 3 ] && sleep 1
+    done
+    if [ "$(netdev_master "$port")" != bat0 ]; then
+        echo "Warning: could not attach '$port' to bat0."
+        return 1
+    fi
+
+    if speed=$(wired_link_speed "$port"); then
+        batctl hardif "$port" throughput_override "${speed}mbit" 2>/dev/null
+    fi
+    return 0
 }
 
 # Dumb AP Mode Block
@@ -2365,6 +2515,12 @@ apply_mesh_config() {
     log_note "Running: reload_config"
     reload_config
 
+    # bat0 exists once the reload has created it.  An external wired-backhaul
+    # port (declared LAN by the board but not owned by netifd) is attached
+    # here; a failure only loses the wired path, so it does not abort.
+    log_note "Phase: attaching the external wired backhaul port"
+    apply_external_backhaul
+
     # DAWN reads the hostapd BSS list, so it is (re)started only after the
     # wireless configuration above is live.
     log_note "Phase: configuring client roaming"
@@ -2380,6 +2536,10 @@ apply_mesh_config() {
 disable_batman_interfaces() {
     # Return the wired backhaul port to the LAN bridge before bat0 goes away.
     remove_wired_backhaul
+    # remove_wired_backhaul records the restore state in the meshassistant
+    # config; commit it or the deletes stay in /tmp/.uci and the stale
+    # claimed-port keys come back after a reboot.
+    uci_commit meshassistant
 
     # Delete the bat0 interface
     if [ "$(uci -q get network.bat0)" = "interface" ]; then

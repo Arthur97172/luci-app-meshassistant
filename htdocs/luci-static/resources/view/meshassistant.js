@@ -347,12 +347,15 @@ function listValues(value) {
 }
 
 /*
- * Ethernet ports that can be dedicated to wired backhaul.  Only ports of the
- * LAN bridge are offered; ports owned by another logical interface (usually
- * the WAN uplink) are skipped because netifd cannot use the same device for
- * two interfaces.
+ * Ethernet ports that can be dedicated to wired backhaul.  Ports of the LAN
+ * bridge are offered, plus ports the board declares as LAN members but keeps
+ * out of the bridge's UCI port list: SBE1V1K leaves eth0 (10G) out of br-lan
+ * on purpose and attaches it to the bridge at the kernel level, so netifd
+ * never owns it.  Ports owned by another logical interface (usually the WAN
+ * uplink) are skipped because netifd cannot use the same device for two
+ * interfaces.
  */
-function wiredPortOptions() {
+function wiredPortOptions(boardJson) {
 	const lan = uci.get('network', 'lan') || {};
 	let lanDevice = lan.device;
 
@@ -385,15 +388,8 @@ function wiredPortOptions() {
 	const choices = [];
 	const seen = new Set();
 
-	for (const port of ports) {
-		if (!port || seen.has(port))
-			continue;
-		if (port === 'none' || port === 'lo' || port.indexOf('br-') === 0)
-			continue;
-		if (port === 'bat0' || port === 'mesh_batman' || port === 'mesh_wired')
-			continue;
-
-		const inUse = interfaces.some(function(iface) {
+	function inUse(port) {
+		return interfaces.some(function(iface) {
 			if (iface['.name'] === 'lan' || iface['.name'] === 'mesh_wired')
 				return false;
 
@@ -403,13 +399,47 @@ function wiredPortOptions() {
 
 			return dev === port || ifnames.indexOf(port) !== -1;
 		});
+	}
 
-		if (inUse)
-			continue;
+	function add(port) {
+		if (!port || seen.has(port))
+			return;
+		if (port === 'none' || port === 'lo' || port.indexOf('br-') === 0)
+			return;
+		if (port === 'bat0' || port === 'mesh_batman' || port === 'mesh_wired')
+			return;
+		if (inUse(port))
+			return;
 
 		seen.add(port);
 		choices.push([ port, port ]);
 	}
+
+	for (const port of ports)
+		add(port);
+
+	/*
+	 * Board-declared LAN ports the bridge does not list.  On the SBE1V1K
+	 * this is eth0, which the firmware attaches to br-lan in the kernel;
+	 * on other boards board.json and br-lan list the same ports, so no
+	 * extra choice appears.
+	 */
+	let board = null;
+
+	try {
+		board = JSON.parse(boardJson || '{}');
+	} catch (e) {
+		board = null;
+	}
+
+	const lanSection = board && board.network && board.network.lan;
+	let external = lanSection && (lanSection.devices || lanSection.ports || lanSection.device);
+
+	if (external && !Array.isArray(external))
+		external = String(external).trim().split(/\s+/);
+
+	for (const port of (external || []))
+		add(port);
 
 	return choices;
 }
@@ -1049,9 +1079,10 @@ return view.extend({
 				fs.exec(BATCTL, [ 'o' ]).catch(() => null),
 				fs.exec(SCRIPT, [ 'capabilities' ]).catch(() => null),
 				fs.exec(SCRIPT, [ 'clients' ]).catch(() => null),
-				fs.exec(SCRIPT, [ 'roaming' ]).catch(() => null)
+				fs.exec(SCRIPT, [ 'roaming' ]).catch(() => null),
+				fs.read('/etc/board.json').catch(() => '')
 			]);
-		}).then(([ devices, reply, lanStatus, peers, linkReply, logText, originatorReply, capsReply, clientsReply, roamingReply ]) => {
+		}).then(([ devices, reply, lanStatus, peers, linkReply, logText, originatorReply, capsReply, clientsReply, roamingReply, boardJson ]) => {
 			this.radios = devices.length
 				? radioOptions(devices)
 				: uci.sections('wireless', 'wifi-device').map(function(s) {
@@ -1067,7 +1098,7 @@ return view.extend({
 			 */
 			this.apRadios = this.radios;
 
-			this.wiredPorts = wiredPortOptions();
+			this.wiredPorts = wiredPortOptions(boardJson);
 
 			const current = uci.get('meshassistant', 'config', 'wired_backhaul');
 

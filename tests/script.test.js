@@ -1372,6 +1372,123 @@ disable_meshassistant >/dev/null
 echo "wired_readopt_after_ports=$(get_or_unset 'network.@device[0].ports')"
 echo "wired_readopt_after_iface=$(get_or_unset network.mesh_wired)"
 
+# 20a. An SBE1V1K-style external LAN port (declared LAN by board.json but not
+#      in the bridge's UCI ports) is claimed outside netifd: no mesh_wired
+#      interface, no UCI port changes, and the restore intent is recorded.
+reset_cfg
+mkdir -p "$MESHASSISTANT_SYS_CLASS_NET/br-lan" "$MESHASSISTANT_SYS_CLASS_NET/eth0"
+ln -sfn ../br-lan "$MESHASSISTANT_SYS_CLASS_NET/eth0/master"
+: >"$TEST_INITD_STATE/board.json"
+MESHASSISTANT_BOARD_JSON="$TEST_INITD_STATE/board.json"
+jsonfilter() {
+	local expr=""
+	while [ "$#" -gt 0 ]; do
+		case "$1" in
+			-e) expr="$2"; shift 2 ;;
+			*) shift ;;
+		esac
+	done
+	case "$expr" in
+		'@.network.lan.devices[*]') [ -n "$TEST_BOARD_DEVICES" ] && printf '%s\n' $TEST_BOARD_DEVICES ;;
+		*) return 127 ;;
+	esac
+}
+TEST_BOARD_DEVICES='eth0'
+uci set meshassistant.config.wired_backhaul=eth0
+create_batman_network >/dev/null
+echo "wired_ext_iface=$(get_or_unset network.mesh_wired)"
+echo "wired_ext_dev=$(get_or_unset meshassistant.config.wired_backhaul_external_dev)"
+echo "wired_ext_restore=$(get_or_unset meshassistant.config.wired_backhaul_external_restore)"
+echo "wired_ext_ports=$(get_or_unset 'network.@device[0].ports')"
+create_batman_network >/dev/null
+echo "wired_ext_reapply_dev=$(get_or_unset meshassistant.config.wired_backhaul_external_dev)"
+echo "wired_ext_reapply_restore=$(get_or_unset meshassistant.config.wired_backhaul_external_restore)"
+
+# 20b. A port the board does not declare as LAN stays refused, even when it
+#      exists and is outside the bridge.
+reset_cfg
+: >"$TEST_INITD_STATE/board.json"
+MESHASSISTANT_BOARD_JSON="$TEST_INITD_STATE/board.json"
+TEST_BOARD_DEVICES='lan3'
+uci set meshassistant.config.wired_backhaul=eth9
+create_batman_network >/dev/null
+echo "wired_ext_bad_iface=$(get_or_unset network.mesh_wired)"
+echo "wired_ext_bad_dev=$(get_or_unset meshassistant.config.wired_backhaul_external_dev)"
+
+# 20c. Cancelling an external wired backhaul detaches it from bat0 and hands
+#      it back to the LAN bridge at the kernel level (no UCI port change).
+reset_cfg
+mkdir -p "$MESHASSISTANT_SYS_CLASS_NET/br-lan" "$MESHASSISTANT_SYS_CLASS_NET/bat0" \
+	"$MESHASSISTANT_SYS_CLASS_NET/eth0"
+ln -sfn ../bat0 "$MESHASSISTANT_SYS_CLASS_NET/eth0/master"
+: >"$TEST_INITD_STATE/board.json"
+MESHASSISTANT_BOARD_JSON="$TEST_INITD_STATE/board.json"
+TEST_BOARD_DEVICES='eth0'
+: >"$TEST_INITD_STATE/cmd.log"
+ip() { printf 'ip %s\n' "$*" >>"$TEST_INITD_STATE/cmd.log"; return 0; }
+batctl() { printf 'batctl %s\n' "$*" >>"$TEST_INITD_STATE/cmd.log"; return 0; }
+uci set meshassistant.config.wired_backhaul_external_dev=eth0
+uci set meshassistant.config.wired_backhaul_external_restore=1
+uci set meshassistant.config.wired_backhaul=none
+create_batman_network >/dev/null
+echo "wired_ext_cancel_dev=$(get_or_unset meshassistant.config.wired_backhaul_external_dev)"
+echo "wired_ext_cancel_restore=$(get_or_unset meshassistant.config.wired_backhaul_external_restore)"
+echo "wired_ext_cancel_iface=$(get_or_unset network.mesh_wired)"
+echo "wired_ext_cancel_ports=$(get_or_unset 'network.@device[0].ports')"
+echo "wired_ext_cancel_ip=$(grep -c '^ip link set dev eth0 master br-lan$' "$TEST_INITD_STATE/cmd.log")"
+echo "wired_ext_cancel_batctl=$(grep -c '^batctl meshif bat0 interface -M del eth0$' "$TEST_INITD_STATE/cmd.log")"
+
+# 20d. After the network reload the external port is detached from the bridge
+#      and attached to bat0, with the throughput pinned to the link speed.
+reset_cfg
+mkdir -p "$MESHASSISTANT_SYS_CLASS_NET/br-lan" "$MESHASSISTANT_SYS_CLASS_NET/bat0" \
+	"$MESHASSISTANT_SYS_CLASS_NET/eth0"
+ln -sfn ../br-lan "$MESHASSISTANT_SYS_CLASS_NET/eth0/master"
+printf '10000\n' >"$MESHASSISTANT_SYS_CLASS_NET/eth0/speed"
+: >"$TEST_INITD_STATE/cmd.log"
+ip() {
+	printf 'ip %s\n' "$*" >>"$TEST_INITD_STATE/cmd.log"
+	case "$*" in
+		*"nomaster") rm -f "$MESHASSISTANT_SYS_CLASS_NET/eth0/master" ;;
+	esac
+	return 0
+}
+batctl() {
+	printf 'batctl %s\n' "$*" >>"$TEST_INITD_STATE/cmd.log"
+	case "$*" in
+		"meshif bat0 interface -M add eth0")
+			ln -sfn ../bat0 "$MESHASSISTANT_SYS_CLASS_NET/eth0/master"
+			;;
+	esac
+	return 0
+}
+uci set meshassistant.config.wired_backhaul_external_dev=eth0
+apply_external_backhaul
+echo "wired_ext_attach_master=$(netdev_master eth0)"
+echo "wired_ext_attach_override=$(grep -c '^batctl hardif eth0 throughput_override 10000mbit$' "$TEST_INITD_STATE/cmd.log")"
+echo "wired_ext_attach_nomaster=$(grep -c '^ip link set dev eth0 nomaster$' "$TEST_INITD_STATE/cmd.log")"
+: >"$TEST_INITD_STATE/cmd.log"
+apply_external_backhaul
+echo "wired_ext_attach_idempotent=$(wc -l <"$TEST_INITD_STATE/cmd.log" | tr -d ' ')"
+
+# 20e. Switching from the external port to a bridge port detaches it and
+#      restores it to the bridge before netifd takes the new port.
+reset_cfg
+mkdir -p "$MESHASSISTANT_SYS_CLASS_NET/br-lan" "$MESHASSISTANT_SYS_CLASS_NET/bat0" \
+	"$MESHASSISTANT_SYS_CLASS_NET/eth0"
+ln -sfn ../bat0 "$MESHASSISTANT_SYS_CLASS_NET/eth0/master"
+: >"$TEST_INITD_STATE/cmd.log"
+uci set meshassistant.config.wired_backhaul_external_dev=eth0
+uci set meshassistant.config.wired_backhaul_external_restore=1
+uci set meshassistant.config.wired_backhaul=lan3
+create_batman_network >/dev/null
+echo "wired_ext_switch_dev=$(get_or_unset meshassistant.config.wired_backhaul_external_dev)"
+echo "wired_ext_switch_iface=$(get_or_unset network.mesh_wired.device)"
+echo "wired_ext_switch_ports=$(get_or_unset 'network.@device[0].ports')"
+echo "wired_ext_switch_restore_ip=$(grep -c '^ip link set dev eth0 master br-lan$' "$TEST_INITD_STATE/cmd.log")"
+unset -f ip batctl jsonfilter
+unset MESHASSISTANT_BOARD_JSON TEST_BOARD_DEVICES
+
 # 21. link_info reports the hardif frequency and the peer signal.  A wired
 #     hardif has neither, and iw failures must not add output.
 batctl() {
@@ -2870,6 +2987,48 @@ function run() {
 		'an already dedicated port does not record a new bridge removal');
 	lib.eq(values.wired_readopt_after_ports, 'lan2', 'disable does not add a non-bridge port back');
 	lib.eq(values.wired_readopt_after_iface, 'UNSET', 'disable removes the dedicated interface');
+
+	lib.eq(values.wired_ext_iface, 'UNSET',
+		'an external wired port creates no netifd interface');
+	lib.eq(values.wired_ext_dev, 'eth0',
+		'an external wired port is recorded for attachment after the reload');
+	lib.eq(values.wired_ext_restore, '1',
+		'an external port attached to the bridge is handed back on cancel');
+	lib.ok(!values.wired_ext_ports.split(/\s+/).includes('eth0'),
+		'the external port is never added to the LAN bridge UCI ports',
+		values.wired_ext_ports);
+	lib.eq(values.wired_ext_reapply_dev, 'eth0',
+		'reapplying the external port keeps its record');
+	lib.eq(values.wired_ext_reapply_restore, '1',
+		'reapplying the external port keeps the restore intent');
+	lib.eq(values.wired_ext_bad_iface, 'UNSET',
+		'a port the board does not declare as LAN is refused');
+	lib.eq(values.wired_ext_bad_dev, 'UNSET',
+		'a refused external port is not recorded');
+	lib.eq(values.wired_ext_cancel_dev, 'UNSET',
+		'cancelling the external backhaul clears its record');
+	lib.eq(values.wired_ext_cancel_restore, 'UNSET',
+		'cancelling the external backhaul clears the restore intent');
+	lib.eq(values.wired_ext_cancel_iface, 'UNSET',
+		'cancelling the external backhaul creates no mesh_wired');
+	lib.eq(values.wired_ext_cancel_ip, '1',
+		'cancelling returns the external port to the LAN bridge in the kernel');
+	lib.eq(values.wired_ext_cancel_batctl, '1',
+		'cancelling detaches the external port from bat0');
+	lib.eq(values.wired_ext_attach_master, 'bat0',
+		'the external port is attached to bat0 after the reload');
+	lib.eq(values.wired_ext_attach_override, '1',
+		'the external hardif throughput is pinned to the link speed');
+	lib.eq(values.wired_ext_attach_nomaster, '1',
+		'the external port is detached from the bridge before attachment');
+	lib.eq(values.wired_ext_attach_idempotent, '0',
+		'attaching an already attached external port makes no changes');
+	lib.eq(values.wired_ext_switch_dev, 'UNSET',
+		'switching to a bridge port clears the external record');
+	lib.eq(values.wired_ext_switch_iface, 'lan3',
+		'switching to a bridge port creates the netifd hardif');
+	lib.eq(values.wired_ext_switch_restore_ip, '1',
+		'switching to a bridge port returns the external port to the bridge');
 
 	lib.eq(values.link_iface, '2437', 'link info reports the radio frequency');
 	lib.eq(values.link_channel, '6', 'link info reports the radio channel');
