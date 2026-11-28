@@ -612,6 +612,19 @@ function loadView(opts) {
 					return Promise.resolve(Array.isArray(lists) ? lists : (lists[iface] || []));
 				}
 
+				if (spec.object === 'luci-rpc' && spec.method === 'getBoardJSON') {
+					/*
+					 * By default the board RPC is unavailable so tests keep
+					 * covering the fs.read fallback; pass `board` to model
+					 * a LuCI whose getBoardJSON works (25.12 with the
+					 * symlinked /etc/board.json).
+					 */
+					if (opts.board != null)
+						return Promise.resolve(opts.board);
+
+					return Promise.reject(new Error('rpc denied'));
+				}
+
 				if (opts.lanStatusReject)
 					return Promise.reject(new Error('rpc denied'));
 
@@ -1111,14 +1124,19 @@ async function run() {
 			'an undetected gateway stays optional');
 		lib.eq(o.dns.rmempty, true,
 			'an empty DNS server means no override');
-		lib.eq(t.registry.rpcCalls.length, 1, 'view queries the LAN status once');
-		lib.eq(t.registry.rpcCalls[0].spec, {
+		const lanCalls = t.registry.rpcCalls.filter(
+			c => c.spec.object === 'network.interface');
+		lib.eq(lanCalls.length, 1, 'view queries the LAN status once');
+		lib.eq(lanCalls[0].spec, {
 			object: 'network.interface',
 			method: 'status',
 			params: [ 'interface' ],
 			expect: {}
 		}, 'LAN status comes from network.interface status');
-		lib.eq(t.registry.rpcCalls[0].interface, 'lan', 'LAN status targets the lan interface');
+		lib.eq(lanCalls[0].interface, 'lan', 'LAN status targets the lan interface');
+		lib.ok(t.registry.rpcCalls.some(c =>
+			c.spec.object === 'luci-rpc' && c.spec.method === 'getBoardJSON'),
+			'the board description is read through luci-rpc getBoardJSON');
 
 		lib.eq(depsOf(o._btn_apmode), [['role', '^(off|client)$']],
 			'AP mode button depends on role');
@@ -2081,6 +2099,52 @@ async function run() {
 		 * SBE1V1K: eth0 is a board-declared LAN port kept out of the
 		 * bridge's UCI port list and attached in the kernel.  It must be
 		 * offered, while a board port owned by the WAN stays hidden.
+		 * 25.12 describes LAN ports in `ports` and serves the file through
+		 * luci-rpc getBoardJSON because /etc/board.json is a symlink whose
+		 * target the file ACL does not cover.
+		 */
+		const t = loadView({
+			devices: DEVICES,
+			execReply: { code: 0, stdout: '' },
+			networkSections: [
+				{
+					'.name': '@device[0]', '.type': 'device',
+					name: 'br-lan', type: 'bridge',
+					ports: [ 'eth2', 'eth3' ]
+				},
+				{ '.name': 'lan', '.type': 'interface', device: 'br-lan' },
+				{ '.name': 'wan', '.type': 'interface', device: 'eth1' }
+			],
+			uciValues: {
+				network: { lan: { device: 'br-lan' } },
+				meshassistant: { config: { wired_backhaul: 'none' } }
+			},
+			board: {
+				network: {
+					lan: { ports: [ 'eth2', 'eth3', 'eth0' ], protocol: 'static' },
+					wan: { device: 'eth1', protocol: 'dhcp' }
+				}
+			}
+		});
+
+		await t.view.load();
+		await t.view.render();
+
+		lib.eq(t.registry.options.wired_backhaul.values, [
+			['none', 'None (wireless backhaul only)'],
+			['eth2', 'eth2'],
+			['eth3', 'eth3'],
+			['eth0', 'eth0']
+		], 'board-declared LAN ports outside the bridge are offered (SBE1V1K eth0)');
+		lib.eq(t.registry.reads.indexOf('/etc/board.json'), -1,
+			'the board file is not read through fs when getBoardJSON works');
+	}
+
+	{
+		/*
+		 * The same board description must survive on installs where the
+		 * RPC is refused (older rpcd without the method, restricted ACL):
+		 * the view falls back to reading the file itself.
 		 */
 		const t = loadView({
 			devices: DEVICES,
@@ -2111,12 +2175,14 @@ async function run() {
 		await t.view.load();
 		await t.view.render();
 
+		lib.ok(t.registry.reads.indexOf('/etc/board.json') !== -1,
+			'the board file is read through fs when getBoardJSON fails');
 		lib.eq(t.registry.options.wired_backhaul.values, [
 			['none', 'None (wireless backhaul only)'],
 			['eth2', 'eth2'],
 			['eth3', 'eth3'],
 			['eth0', 'eth0']
-		], 'board-declared LAN ports outside the bridge are offered (SBE1V1K eth0)');
+		], 'the fs fallback still offers board-declared LAN ports (SBE1V1K eth0)');
 	}
 
 	{

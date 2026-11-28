@@ -881,12 +881,14 @@ netdev_master() {
 
 # Ethernet ports the board declares as LAN members.  board.json is generated
 # by board.d at first boot; on the SBE1V1K it lists eth0 even though the
-# firmware keeps eth0 out of br-lan's UCI port list.
+# firmware keeps eth0 out of br-lan's UCI port list.  Older board.d builds
+# write `devices`/`device`, current 25.12 writes `ports` for multi-port LANs.
 board_lan_ports() {
     local file="${MESHASSISTANT_BOARD_JSON:-/etc/board.json}" devs
     [ -r "$file" ] || return 1
     command -v jsonfilter >/dev/null 2>&1 || return 1
     devs=$(jsonfilter -i "$file" -e '@.network.lan.devices[*]' 2>/dev/null)
+    [ -n "$devs" ] || devs=$(jsonfilter -i "$file" -e '@.network.lan.ports[*]' 2>/dev/null)
     [ -n "$devs" ] || devs=$(jsonfilter -i "$file" -e '@.network.lan.device' 2>/dev/null)
     [ -n "$devs" ] || return 1
     printf '%s\n' "$devs"

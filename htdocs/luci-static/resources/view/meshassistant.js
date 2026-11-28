@@ -57,6 +57,18 @@ const callCountryList = rpc.declare({
 	expect: { results: [] }
 });
 
+/*
+ * Read /etc/board.json through rpcd rather than through the file RPC.  On
+ * current 25.12 the file is a symlink to /tmp/sysinfo/board.json and rpcd
+ * re-checks the realpath against the file ACL, which only covers the link
+ * name, so fs.read() is denied there; getBoardJSON opens the file itself.
+ */
+const callGetBoardJSON = rpc.declare({
+	object: 'luci-rpc',
+	method: 'getBoardJSON',
+	expect: { '': {} }
+});
+
 const BAND_NAMES = {
 	'2g': '2.4 GHz',
 	'5g': '5 GHz',
@@ -424,10 +436,16 @@ function wiredPortOptions(boardJson) {
 	 * on other boards board.json and br-lan list the same ports, so no
 	 * extra choice appears.
 	 */
+	/*
+	 * The board description arrives either as an object (getBoardJSON) or
+	 * as raw JSON text (fs.read fallback on older rpcd installs).
+	 */
 	let board = null;
 
 	try {
-		board = JSON.parse(boardJson || '{}');
+		board = (boardJson && typeof boardJson === 'object')
+			? boardJson
+			: JSON.parse(boardJson || '{}');
 	} catch (e) {
 		board = null;
 	}
@@ -1080,7 +1098,9 @@ return view.extend({
 				fs.exec(SCRIPT, [ 'capabilities' ]).catch(() => null),
 				fs.exec(SCRIPT, [ 'clients' ]).catch(() => null),
 				fs.exec(SCRIPT, [ 'roaming' ]).catch(() => null),
-				fs.read('/etc/board.json').catch(() => '')
+				callGetBoardJSON().catch(function() {
+					return fs.read('/etc/board.json').catch(function() { return ''; });
+				})
 			]);
 		}).then(([ devices, reply, lanStatus, peers, linkReply, logText, originatorReply, capsReply, clientsReply, roamingReply, boardJson ]) => {
 			this.radios = devices.length

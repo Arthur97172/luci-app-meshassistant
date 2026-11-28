@@ -23,8 +23,8 @@ const acl = JSON.parse(lib.read(aclPath))['luci-app-meshassistant'];
 
 lib.ok(acl != null, 'ACL group exists');
 lib.eq(acl.read.ubus.file, [ 'exec' ], 'read ubus file exec');
-lib.eq(acl.read.ubus['luci-rpc'], [ 'getWirelessDevices' ],
-	'read wireless devices RPC');
+lib.eq(acl.read.ubus['luci-rpc'], [ 'getBoardJSON', 'getWirelessDevices' ],
+	'read board description and wireless devices RPC');
 lib.eq(acl.read.ubus['network.interface'], [ 'status' ],
 	'read LAN interface status RPC');
 lib.eq(acl.read.ubus.iwinfo, [ 'freqlist', 'countrylist' ],
@@ -68,7 +68,7 @@ lib.eq(acl.write.uci, [ 'meshassistant' ], 'write UCI grant');
 
 const mk = lib.read('Makefile');
 
-lib.ok(/^PKG_VERSION:=2\.9\.0$/m.test(mk), 'version is 2.9.0');
+lib.ok(/^PKG_VERSION:=2\.9\.1$/m.test(mk), 'version is 2.9.1');
 lib.ok(/^PKG_RELEASE:=1$/m.test(mk), 'release is 1');
 lib.ok(/^define Package\/luci-app-meshassistant\/postrm$/m.test(mk),
 	'uninstall hook is defined');

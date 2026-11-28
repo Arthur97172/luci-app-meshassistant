@@ -1390,6 +1390,8 @@ jsonfilter() {
 	done
 	case "$expr" in
 		'@.network.lan.devices[*]') [ -n "$TEST_BOARD_DEVICES" ] && printf '%s\n' $TEST_BOARD_DEVICES ;;
+		'@.network.lan.ports[*]') [ -n "$TEST_BOARD_PORTS" ] && printf '%s\n' $TEST_BOARD_PORTS ;;
+		'@.network.lan.device') [ -n "$TEST_BOARD_DEVICE" ] && printf '%s\n' $TEST_BOARD_DEVICE ;;
 		*) return 127 ;;
 	esac
 }
@@ -1414,6 +1416,22 @@ uci set meshassistant.config.wired_backhaul=eth9
 create_batman_network >/dev/null
 echo "wired_ext_bad_iface=$(get_or_unset network.mesh_wired)"
 echo "wired_ext_bad_dev=$(get_or_unset meshassistant.config.wired_backhaul_external_dev)"
+
+# 20d. 25.12 board.json lists a multi-port LAN under 'ports' instead of
+#      'devices'; the external-port check must read either schema.
+reset_cfg
+mkdir -p "$MESHASSISTANT_SYS_CLASS_NET/br-lan" "$MESHASSISTANT_SYS_CLASS_NET/eth0"
+ln -sfn ../br-lan "$MESHASSISTANT_SYS_CLASS_NET/eth0/master"
+: >"$TEST_INITD_STATE/board.json"
+MESHASSISTANT_BOARD_JSON="$TEST_INITD_STATE/board.json"
+TEST_BOARD_DEVICES=''
+TEST_BOARD_PORTS='eth2 eth3 eth0'
+uci set meshassistant.config.wired_backhaul=eth0
+create_batman_network >/dev/null
+echo "wired_ports_iface=$(get_or_unset network.mesh_wired)"
+echo "wired_ports_dev=$(get_or_unset meshassistant.config.wired_backhaul_external_dev)"
+echo "wired_ports_restore=$(get_or_unset meshassistant.config.wired_backhaul_external_restore)"
+TEST_BOARD_PORTS=''
 
 # 20c. Cancelling an external wired backhaul detaches it from bat0 and hands
 #      it back to the LAN bridge at the kernel level (no UCI port change).
@@ -3005,6 +3023,12 @@ function run() {
 		'a port the board does not declare as LAN is refused');
 	lib.eq(values.wired_ext_bad_dev, 'UNSET',
 		'a refused external port is not recorded');
+	lib.eq(values.wired_ports_iface, 'UNSET',
+		'a 25.12 `ports` board.json entry still creates no netifd interface');
+	lib.eq(values.wired_ports_dev, 'eth0',
+		'a 25.12 `ports` board.json entry is accepted as an external LAN port');
+	lib.eq(values.wired_ports_restore, '1',
+		'a 25.12 `ports` external port keeps the restore intent');
 	lib.eq(values.wired_ext_cancel_dev, 'UNSET',
 		'cancelling the external backhaul clears its record');
 	lib.eq(values.wired_ext_cancel_restore, 'UNSET',

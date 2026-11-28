@@ -4,7 +4,7 @@
 		"read": {
 			"ubus": {
 				"file": [ "exec" ],
-				"luci-rpc": [ "getWirelessDevices" ],
+				"luci-rpc": [ "getBoardJSON", "getWirelessDevices" ],
 				"network.interface": [ "status" ],
 				"iwinfo": [ "freqlist", "countrylist" ]
 			},
