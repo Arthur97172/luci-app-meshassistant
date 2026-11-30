@@ -296,6 +296,28 @@ html.dark .meshassistant-state-standby {
 	.meshassistant-status-scroll .meshassistant-status-table.table > .tr > .th {
 		display: table-cell;
 	}
+
+	/*
+	 * Both five-column tables get equal columns.  The automatic layout
+	 * sizes them by content instead, so the MAC and address columns of the
+	 * Connected Devices table take most of the width and squeeze the
+	 * interface column, while the short roaming values spread evenly.  The
+	 * thirteen-column table keeps the automatic layout: there the values
+	 * have very different lengths and the table scrolls sideways anyway.
+	 */
+	.meshassistant-status-scroll .meshassistant-status-table.meshassistant-clients-table.table,
+	.meshassistant-status-scroll .meshassistant-status-table.meshassistant-roaming-table.table {
+		table-layout: fixed;
+	}
+
+	/*
+	 * With a fixed share, a long hostname has nowhere to go.  Let it wrap
+	 * instead of running over the next cell.
+	 */
+	.meshassistant-status-scroll .meshassistant-clients-table.table > .tr > .td,
+	.meshassistant-status-scroll .meshassistant-clients-table.table > .tr > .th {
+		overflow-wrap: break-word;
+	}
 }
 
 /*
