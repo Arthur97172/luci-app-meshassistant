@@ -2465,6 +2465,51 @@ async function run() {
 
 	{
 		/*
+		 * The device list comes in an unspecified order; the radio
+		 * dropdowns and the spectrum sub-tabs must still list radio0,
+		 * radio1, ... in number order.
+		 */
+		const t = loadView({
+			devices: [
+				{ getName() { return 'radio3'; }, getI18n() { return 'Radio Three (radio3)'; } },
+				{ getName() { return 'radio1'; }, getI18n() { return 'Radio One (radio1)'; } },
+				{ getName() { return 'radio0'; }, getI18n() { return 'Radio Zero (radio0)'; } },
+				{ getName() { return 'radio2'; }, getI18n() { return 'Radio Two (radio2)'; } }
+			],
+			iwinfo: { freqlist: [], countrylist: [] },
+			uciValues: {
+				wireless: {
+					radio0: { band: '2g', htmode: 'HT20', channel: '1' },
+					radio1: { band: '5g', htmode: 'VHT80', channel: '36' },
+					radio2: { band: '6g', htmode: 'EHT320', channel: '37' },
+					radio3: { band: '5g', htmode: 'VHT80', channel: '149' }
+				}
+			}
+		});
+
+		await t.view.load();
+		const root = await t.view.render();
+
+		const o = t.registry.options;
+		const values = function(opt) {
+			return opt.values.map(function(entry) { return entry[0]; });
+		};
+
+		lib.eq(values(o.wifi_radio), [ 'radio0', 'radio1', 'radio2', 'radio3' ],
+			'the regular AP radio dropdown lists the radios in radio order');
+		lib.eq(values(o.apRadio), [ 'radio0', 'radio1', 'radio2', 'radio3' ],
+			'the mesh radio dropdown lists the radios in radio order');
+
+		const menu = root.querySelector('.meshassistant-spectrum-tabmenu');
+
+		lib.eq(menu.children.map(function(item) {
+			return item.attrs['data-spectrum-tab'];
+		}), [ 'radio0', 'radio1', 'radio2', 'radio3' ],
+			'the spectrum sub-tabs follow the same radio order');
+	}
+
+	{
+		/*
 		 * A radio interface without band information still gets its tab, so
 		 * the tab set is always the set of interfaces of the device.
 		 */

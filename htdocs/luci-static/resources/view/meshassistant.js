@@ -221,6 +221,29 @@ function radioOptions(devices) {
 }
 
 /*
+ * The device list and the UCI section list both come in an unspecified
+ * order, and the radio dropdowns of the basic setup and the spectrum
+ * sub-tabs all follow it.  Sort radio0, radio1, ... by number so every page
+ * lists the same radios in the same, predictable order; a name without a
+ * radioN number sorts after the numbered ones by name.
+ */
+function compareRadios([ a ], [ b ]) {
+	const numberA = /^radio(\d+)$/.exec(a);
+	const numberB = /^radio(\d+)$/.exec(b);
+
+	if (numberA && numberB)
+		return Number(numberA[1]) - Number(numberB[1]);
+
+	if (numberA && !numberB)
+		return -1;
+
+	if (!numberA && numberB)
+		return 1;
+
+	return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/*
  * The spectrum settings of more than one radio interface are shown as
  * sub-tabs inside the Spectrum Settings tab: one page per radio interface,
  * titled with its band and interface name.
@@ -1108,6 +1131,9 @@ return view.extend({
 				: uci.sections('wireless', 'wifi-device').map(function(s) {
 					return [ s['.name'], s['.name'] ];
 				});
+
+			/* The dropdowns and the spectrum tabs all list the radios in this order. */
+			this.radios.sort(compareRadios);
 
 			/*
 			 * Any radio can serve the regular AP, so the same WiFi network
