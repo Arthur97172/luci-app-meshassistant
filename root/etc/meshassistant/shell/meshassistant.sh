@@ -271,6 +271,50 @@ bridge_del_port() {
     esac
 }
 
+# Re-assert the bat0 bridge membership the mesh needs.  create_batman_network
+# writes it once with bridge_add_port, but a later UCI commit can drop the list
+# entry (seen on 25.12: it was present in two consecutive safety backups and
+# gone from /etc/config/network after the next apply), and nothing added it
+# back on the following boots.  Called at the end of an apply and again from
+# the init script at boot.
+#
+# Scope: only the state an apply left behind is repaired.  The mesh must be
+# enabled and marked as applied, bat0 must be the batadv interface the plugin
+# created, and the LAN must be a UCI bridge whose port list lacks bat0.  A
+# platform where the entry is present (every other router tested), or where
+# the LAN is not a bridge, is left completely alone: no UCI write, no link
+# change.
+ensure_lan_bridge_membership() {
+    local section ports bridge
+
+    [ "$(uci -q get meshassistant.config.enabled)" = 1 ] || return 0
+    [ "$(uci -q get meshassistant.config.running)" = 1 ] || return 0
+    [ "$(uci -q get network.bat0.proto)" = batadv ] || return 0
+
+    section=$(lan_bridge_section)
+    [ -n "$section" ] || return 0
+    ports=$(uci -q get "network.$section.ports")
+    case " $ports " in
+        *" bat0 "*) return 0 ;;
+    esac
+
+    uci add_list "network.$section.ports=bat0"
+    echo "Re-added bat0 to the LAN bridge."
+    uci_commit network
+
+    # Attach it now instead of waiting for the next netifd reload; the UCI
+    # entry above keeps it across later reloads.  The sysfs guards also keep
+    # the unit tests away from the host's network namespace.
+    bridge=$(lan_bridge_name)
+    [ -n "$bridge" ] || return 0
+    [ -d "$MESHASSISTANT_SYS_CLASS_NET/bat0" ] || return 0
+    [ -d "$MESHASSISTANT_SYS_CLASS_NET/$bridge" ] || return 0
+    [ "$(netdev_master bat0)" = "$bridge" ] && return 0
+    ip link set dev bat0 up 2>/dev/null
+    ip link set dev bat0 master "$bridge" 2>/dev/null
+    return 0
+}
+
 # Find a firewall zone by its name instead of assuming its index.
 firewall_zone_section() {
     local name="$1"
@@ -3491,6 +3535,11 @@ enable_meshassistant() {
     uci set meshassistant.config.running=1
     uci_commit meshassistant
 
+    # The apply's own UCI commits can drop the bat0 bridge entry; assert it
+    # once more now that running is set.  A no-op when it is still there.
+    log_note "Phase: asserting the bat0 LAN bridge membership"
+    ensure_lan_bridge_membership
+
     # Start the peer identity service.  The init script stays enabled so the
     # announcements resume after a reboot; it only runs while the config is
     # enabled.
@@ -3905,6 +3954,11 @@ backup_clear() {
     BACKUP_LAST_COUNT="$count"
     echo "Deleted $count backup(s)."
 }
+
+if [ "$1" = "ensure-lan-bridge" ]; then
+    ensure_lan_bridge_membership
+    exit 0
+fi
 
 if [ "$1" = "daemon" ]; then
     daemon_meshassistant

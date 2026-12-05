@@ -2291,6 +2291,41 @@ ubus() { return 127; }
 jsonfilter() { return 127; }
 echo "lease_missing=$(lan_dhcp_lease_check >/dev/null; echo $?)"
 echo "lease_warning=$(grep -c 'no DHCP lease' "$lease_log")"
+
+# 51. Re-asserting the bat0 bridge entry: only an applied mesh whose LAN
+#     bridge lost the entry is repaired.  Every other case leaves the port
+#     list untouched, so a router where the entry is present is never
+#     rewritten (the W1700K and older 25.12 images behave this way).
+reset_cfg
+uci set meshassistant.config.enabled=1
+uci set meshassistant.config.running=1
+uci set network.bat0=interface
+uci set network.bat0.proto=batadv
+ensure_lan_bridge_membership >/dev/null
+echo "ensure_readded_ports=$(get_or_unset 'network.@device[0].ports')"
+ensure_lan_bridge_membership >/dev/null
+echo "ensure_second_ports=$(get_or_unset 'network.@device[0].ports')"
+
+reset_cfg
+uci set meshassistant.config.enabled=0
+uci set meshassistant.config.running=1
+uci set network.bat0=interface
+uci set network.bat0.proto=batadv
+ensure_lan_bridge_membership >/dev/null
+echo "ensure_disabled_ports=$(get_or_unset 'network.@device[0].ports')"
+
+reset_cfg
+uci set meshassistant.config.enabled=1
+uci set network.bat0=interface
+uci set network.bat0.proto=batadv
+ensure_lan_bridge_membership >/dev/null
+echo "ensure_notapplied_ports=$(get_or_unset 'network.@device[0].ports')"
+
+reset_cfg
+uci set meshassistant.config.enabled=1
+uci set meshassistant.config.running=1
+ensure_lan_bridge_membership >/dev/null
+echo "ensure_nobat_ports=$(get_or_unset 'network.@device[0].ports')"
 `;
 }
 
@@ -2929,6 +2964,18 @@ function run() {
 	lib.eq(values.lease_missing, '1', 'a missing LAN lease fails the check');
 	lib.eq(values.lease_warning, '1',
 		'a missing LAN lease is recorded in the run log');
+
+	lib.ok(values.ensure_readded_ports.split(/\s+/).includes('bat0'),
+		'an applied mesh gets the lost bat0 bridge entry back',
+		values.ensure_readded_ports);
+	lib.eq(values.ensure_second_ports.split(/\s+/).filter(x => x === 'bat0').length, 1,
+		're-asserting an existing bat0 entry does not duplicate it');
+	lib.eq(values.ensure_disabled_ports, 'lan2 lan3',
+		'a disabled mesh leaves the LAN bridge untouched');
+	lib.eq(values.ensure_notapplied_ports, 'lan2 lan3',
+		'a mesh without a successful apply is not repaired');
+	lib.eq(values.ensure_nobat_ports, 'lan2 lan3',
+		'no bat0 interface means no bridge change');
 
 	lib.eq(values.empty_wan_zone, 'wan', 'empty WAN zone gets the wan network');
 	lib.eq(values.empty_wan_masq, '1', 'empty WAN zone gets NAT');
