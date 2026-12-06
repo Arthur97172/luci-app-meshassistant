@@ -42,6 +42,8 @@ lib.eq(acl.read.file['/etc/meshassistant/shell/meshassistant.sh roaming'], [ 'ex
 	'roaming counters exec grant');
 lib.eq(acl.read.file['/etc/meshassistant/shell/meshassistant.sh backup list'], [ 'exec' ],
 	'backup list exec grant');
+lib.eq(acl.read.file['/etc/meshassistant/shell/meshassistant.sh log'], [ 'exec' ],
+	'run log tail exec grant');
 lib.eq(acl.read.file['/tmp/meshassistant_peers'], [ 'read' ],
 	'peer announcement file read grant');
 lib.eq(acl.read.file['/tmp/meshassistant.log'], [ 'read' ],
@@ -68,7 +70,7 @@ lib.eq(acl.write.uci, [ 'meshassistant' ], 'write UCI grant');
 
 const mk = lib.read('Makefile');
 
-lib.ok(/^PKG_VERSION:=2\.9\.5$/m.test(mk), 'version is 2.9.5');
+lib.ok(/^PKG_VERSION:=2\.9\.6$/m.test(mk), 'version is 2.9.6');
 lib.ok(/^PKG_RELEASE:=1$/m.test(mk), 'release is 1');
 lib.ok(/^define Package\/luci-app-meshassistant\/postrm$/m.test(mk),
 	'uninstall hook is defined');
@@ -139,6 +141,8 @@ lib.ok(script.includes('client_reverse_name "$ip" "$gw"'),
 	'clients without a lease ask the LAN gateway for a hostname');
 lib.ok(script.includes("sort -k3,3 -k2,2"),
 	'clients are sorted for stable output');
+lib.ok(/^if \[ "\$1" = "log" \]; then$/m.test(script),
+	'script has a log branch');
 lib.ok(/^if \[ "\$1" = "clearlog" \]; then$/m.test(script),
 	'script has a clearlog branch');
 lib.ok(/^if \[ "\$1" = "backup" \]; then$/m.test(script),

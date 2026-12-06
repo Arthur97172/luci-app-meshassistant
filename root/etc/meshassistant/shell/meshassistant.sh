@@ -36,6 +36,15 @@ MESHASSISTANT_LOG=/tmp/meshassistant.log
 # every detached run and by the backup actions, so trim the oldest part once
 # it grows past this many bytes.
 MESHASSISTANT_LOG_MAX=${MESHASSISTANT_LOG_MAX:-262144}
+# The Run Log tab asks for the end of the log through the "log" action instead
+# of reading the file: rpcd's file read refuses files above 1 MiB with
+# UnsupportedError, and one run (a wifi restart prints the iw usage text) can
+# grow the log past that before the next trim.  Keep this below rpcd's exec
+# reply limit so the whole chunk fits in one ubus reply.
+MESHASSISTANT_LOG_TAIL=${MESHASSISTANT_LOG_TAIL:-65536}
+# The ath12k firmware of this board reports this placeholder MAC for every
+# newly created interface until a real address is assigned.
+MESHASSISTANT_PLACEHOLDER_MAC='00:03:7f:12:34:56'
 # LAN watchdog state: the LAN options in effect before the AP Mode address was
 # applied, plus the address this run is expected to bring up.
 MESHASSISTANT_LAN_STATE=${MESHASSISTANT_LAN_STATE:-/tmp/meshassistant_lan_state}
@@ -88,6 +97,27 @@ log_trim() {
 
 log_note() {
     printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"
+}
+
+# Print the end of the run log for the LuCI "Run Log" tab.  rpcd's file read
+# returns UnsupportedError for a file above 1 MiB, and a single run can grow
+# the log past that before the next log_trim, so the tab asks for this chunk
+# through the "log" action (an exec, which has a larger limit).
+show_log_tail() {
+    local size
+
+    [ -f "$MESHASSISTANT_LOG" ] || return 0
+
+    size=$(wc -c <"$MESHASSISTANT_LOG" 2>/dev/null)
+    [ -n "$size" ] || size=0
+
+    if [ "$size" -gt "$MESHASSISTANT_LOG_TAIL" ]; then
+        printf '... (older entries omitted)\n'
+        # The cut can land in the middle of a line; drop that fragment.
+        tail -c "$MESHASSISTANT_LOG_TAIL" "$MESHASSISTANT_LOG" | sed '1d'
+    else
+        cat "$MESHASSISTANT_LOG"
+    fi
 }
 
 # Record one event in the run log file itself.  A detached run writes its
@@ -2548,6 +2578,83 @@ setup_dawn() {
     fi
 }
 
+# Print the AP interfaces that still run with the ath12k placeholder MAC.
+# The 24.10 QSDK wifi stack assigns a BSSID only when hostapd creates the BSS;
+# "wifi reload" rewrites hostapd.conf but cannot change a running BSSID.  An
+# AP section that was already up at boot therefore keeps the placeholder after
+# the plugin (or the firmware's MAC repair) writes the real macaddr.
+placeholder_ap_ifaces() {
+    command -v iw >/dev/null 2>&1 || return 0
+    iw dev 2>/dev/null | awk -v want="$MESHASSISTANT_PLACEHOLDER_MAC" '
+        function emit() {
+            if (type == "AP" && tolower(addr) == want)
+                print iface
+        }
+        /^[[:space:]]*Interface / { emit(); iface=$2; type=""; addr=""; next }
+        /^[[:space:]]+addr / { addr=$2; next }
+        /^[[:space:]]+type / { type=$2; next }
+        END { emit() }
+    '
+}
+
+# Count the running AP interfaces.
+ap_iface_count() {
+    command -v iw >/dev/null 2>&1 || { echo 0; return 0; }
+    iw dev 2>/dev/null | awk '
+        /^[[:space:]]+type / { if ($2 == "AP") n++ }
+        END { print n + 0 }
+    '
+}
+
+# Recreate a BSS that is stuck on the ath12k placeholder address.  This is a
+# no-op everywhere else: it requires the 24.10 shell wifi stack, an AP section
+# managed by the plugin with a real configured macaddr, and a running AP that
+# still reports the placeholder.  The 25.x ucode stack applies the address
+# itself, and routers whose BSSIDs are correct never restart anything.
+repair_placeholder_bssids() {
+    local section mac configured=0 stale i
+
+    mlo_supported && return 0
+
+    for section in $(uci -q show wireless 2>/dev/null \
+            | sed -n 's/^wireless\.\(wifi_ap_[^.]*\)=wifi-iface$/\1/p'); do
+        [ "$(uci -q get "wireless.$section.mode")" = 'ap' ] || continue
+        mac=$(uci -q get "wireless.$section.macaddr")
+        [ -n "$mac" ] || continue
+        [ "$mac" = "$MESHASSISTANT_PLACEHOLDER_MAC" ] && continue
+        configured=1
+        break
+    done
+    [ "$configured" = 1 ] || return 0
+
+    stale=$(placeholder_ap_ifaces)
+    [ -n "$stale" ] || return 0
+
+    log_note "The access point(s) '$stale' still use the ath12k placeholder MAC; this wifi stack cannot change a running BSSID, restarting the wifi interfaces to apply the configured MAC."
+    wifi down 2>/dev/null
+    sleep 2
+    wifi up
+    log_trim
+
+    # Wait for the interfaces to come back, then check the address again.
+    i=0
+    while [ "$i" -lt 30 ]; do
+        sleep 1
+        i=$((i + 1))
+        [ -n "$(placeholder_ap_ifaces)" ] && continue
+        [ "$(ap_iface_count)" -gt 0 ] && break
+    done
+
+    stale=$(placeholder_ap_ifaces)
+    if [ -n "$stale" ]; then
+        echo "Warning: '$stale' still reports the ath12k placeholder MAC; reboot the device to apply the configured address."
+    elif [ "$(ap_iface_count)" -eq 0 ]; then
+        echo "Warning: no access point came back after the wifi restart; check the wireless configuration."
+    else
+        log_note "WiFi restarted; the configured access point MAC is active."
+    fi
+}
+
 # Apply the complete network and wireless configuration.
 #
 # This must stay non-destructive.  The script runs detached from LuCI, so the
@@ -2595,6 +2702,11 @@ apply_mesh_config() {
     wifi reload
     log_note "Running: reload_config"
     reload_config
+
+    # A default AP that was already running before this apply can keep the
+    # ath12k placeholder BSSID despite the configured macaddr; recreate it
+    # before the phases below (external backhaul, DAWN) inspect the BSSes.
+    repair_placeholder_bssids
 
     # bat0 exists once the reload has created it.  An external wired-backhaul
     # port (declared LAN by the board but not owned by netifd) is attached
@@ -4022,6 +4134,11 @@ fi
 
 if [ "$1" = "roaming" ]; then
     roaming_report
+    exit 0
+fi
+
+if [ "$1" = "log" ]; then
+    show_log_tail
     exit 0
 fi
 

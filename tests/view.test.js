@@ -789,7 +789,10 @@ async function run() {
 	{
 		const t = loadView({
 			devices: DEVICES,
-			execReply: { code: 0, stdout: NEIGHBORS }
+			execReply: { code: 0, stdout: NEIGHBORS },
+			execReplies: {
+				'/etc/meshassistant/shell/meshassistant.sh log': { code: 0, stdout: '' }
+			}
 		});
 
 		await t.view.load();
@@ -1179,8 +1182,12 @@ async function run() {
 		lib.eq(t.view.status.rows[0].hostname, '',
 			'rows without an announcement carry no hostname');
 		lib.eq(t.registry.reads,
-			[ '/tmp/meshassistant_peers', '/tmp/meshassistant.log', '/etc/board.json' ],
-			'view reads the peer announcement, run log and board files');
+			[ '/tmp/meshassistant_peers', '/etc/board.json' ],
+			'view reads the peer announcement and board files');
+		lib.ok(t.registry.calls.some(function(call) {
+			return call.command === '/etc/meshassistant/shell/meshassistant.sh' &&
+				call.args[0] === 'log';
+		}), 'view reads the run log through the log action');
 
 		await o._btn_reapply.onclick({});
 		const callsBeforeConfirm = t.registry.calls.length;
@@ -1691,8 +1698,9 @@ async function run() {
 		const t = loadView({
 			devices: DEVICES,
 			execReply: { code: 0, stdout: NEIGHBORS },
-			files: {
-				'/tmp/meshassistant.log': 'applying mesh settings\nwifi reload\n'
+			execReplies: {
+				'/etc/meshassistant/shell/meshassistant.sh log':
+					{ code: 0, stdout: 'applying mesh settings\nwifi reload\n' }
 			}
 		});
 
@@ -1729,11 +1737,13 @@ async function run() {
 	}
 
 	{
-		const files = { '/tmp/meshassistant.log': 'first run\n' };
+		const replies = {
+			'/etc/meshassistant/shell/meshassistant.sh log': { code: 0, stdout: 'first run\n' }
+		};
 		const t = loadView({
 			devices: DEVICES,
 			execReply: { code: 0, stdout: NEIGHBORS },
-			files: files
+			execReplies: replies
 		});
 
 		await t.view.load();
@@ -1745,7 +1755,8 @@ async function run() {
 
 		lib.ok(refreshBtn != null, 'the refresh log button is present in the log tab');
 
-		files['/tmp/meshassistant.log'] = 'second run\n';
+		replies['/etc/meshassistant/shell/meshassistant.sh log'] =
+			{ code: 0, stdout: 'second run\n' };
 		await refreshBtn.attrs.click({});
 
 		lib.eq(nodesByTag(root, 'pre')[0].textContent, 'second run\n',
@@ -1756,15 +1767,17 @@ async function run() {
 
 	{
 		/*
-		 * After a reboot /tmp is empty and nothing has written the run log
-		 * yet; clicking Refresh Log used to show "Failed to refresh the
-		 * log: NotFoundError" while the initial load showed the empty-log
-		 * text for the same missing file.
+		 * After a reboot /tmp is empty: the log action prints nothing, and
+		 * clicking Refresh Log shows the empty-log placeholder instead of a
+		 * "Failed to refresh the log" error (the old code read the file
+		 * directly and reported NotFoundError).
 		 */
 		const t = loadView({
 			devices: DEVICES,
 			execReply: { code: 0, stdout: NEIGHBORS },
-			missingFiles: [ '/tmp/meshassistant.log' ]
+			execReplies: {
+				'/etc/meshassistant/shell/meshassistant.sh log': { code: 0, stdout: '' }
+			}
 		});
 
 		await t.view.load();
@@ -1788,7 +1801,7 @@ async function run() {
 		const t = loadView({
 			devices: DEVICES,
 			readReject: true,
-			execReply: { code: 0, stdout: NEIGHBORS }
+			execReject: true
 		});
 
 		await t.view.load();
@@ -1801,7 +1814,7 @@ async function run() {
 		await refreshBtn.attrs.click({});
 
 		lib.eq(t.registry.notifications.length, 1,
-			'a log read error other than a missing file is still reported');
+			'a log action error is still reported');
 	}
 
 	{

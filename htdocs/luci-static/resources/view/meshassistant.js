@@ -16,7 +16,6 @@ document.querySelector('head').appendChild(E('link', {
 const BATCTL = '/usr/sbin/batctl';
 const SCRIPT = '/etc/meshassistant/shell/meshassistant.sh';
 const PEERS_FILE = '/tmp/meshassistant_peers';
-const LOG_FILE = '/tmp/meshassistant.log';
 const BACKUP_DIR = '/etc/meshassistant/backup';
 const BACKUP_SELECTION = '/tmp/meshassistant_backup_selection';
 
@@ -1128,7 +1127,13 @@ return view.extend({
 				callLanStatus('lan').catch(() => null),
 				fs.read(PEERS_FILE).catch(() => ''),
 				fs.exec(SCRIPT, [ 'linkinfo' ]).catch(() => null),
-				fs.read(LOG_FILE).catch(() => ''),
+				/*
+				 * Read the log through the script: rpcd's file read refuses a
+				 * file above 1 MiB (UnsupportedError), and one run whose wifi
+				 * restart prints the iw usage text grows the log past that.
+				 * The "log" action returns the end of the file instead.
+				 */
+				fs.exec(SCRIPT, [ 'log' ]).catch(() => null),
 				fs.exec(BATCTL, [ 'o' ]).catch(() => null),
 				fs.exec(SCRIPT, [ 'capabilities' ]).catch(() => null),
 				fs.exec(SCRIPT, [ 'clients' ]).catch(() => null),
@@ -1171,7 +1176,7 @@ return view.extend({
 			this.status.updated = Date.now();
 			this.status.stale = false;
 			this.capabilities = parseCapabilities(capsReply);
-			this.logText = logText || '';
+			this.logText = (logText && logText.stdout) || '';
 			this.lanDefaults = utils.lanDefaults(lanStatus, uci.get('network', 'lan') || {});
 
 			/*
@@ -2427,24 +2432,12 @@ return view.extend({
 			}, [ this.logText || _('No log entries.') ]);
 
 			const refreshLog = ui.createHandlerFn(this, function() {
-				return fs.read(LOG_FILE).then((text) => {
-					this.logText = text || '';
-					logContent.textContent = this.logText || _('No log entries.');
+				return fs.exec(SCRIPT, [ 'log' ]).then((reply) => {
+					this.logText = (reply && reply.stdout) || '';
+					logContent.textContent = this.logText.trim()
+						? this.logText
+						: _('No log entries.');
 				}).catch((err) => {
-					/*
-					 * /tmp is cleared on every boot and the run log only
-					 * appears once a detached run or a backup action writes
-					 * it, so a missing file just means there is nothing to
-					 * show.  LuCI reports it as NotFoundError (-2); treat it
-					 * like the initial load does instead of showing an error.
-					 */
-					if (err != null &&
-					    (err.name === 'NotFoundError' || err.code === -2)) {
-						this.logText = '';
-						logContent.textContent = _('No log entries.');
-						return;
-					}
-
 					ui.addNotification(null, E('p', [
 						_('Failed to refresh the log: %s').format(err)
 					]), 'error');

@@ -2351,6 +2351,131 @@ uci set meshassistant.config.enabled=1
 uci set meshassistant.config.running=1
 ensure_lan_bridge_membership >/dev/null
 echo "ensure_nobat_ports=$(get_or_unset 'network.@device[0].ports')"
+
+# 52. The "log" action prints the run log for the Run Log tab.  A log above
+#     the tail limit is cut to its last chunk with the partial first line
+#     dropped, so the ubus exec reply stays below rpcd's limit even when the
+#     file itself grew past the 1 MiB file-read limit.
+MESHASSISTANT_LOG="$TEST_INITD_STATE/run.log"
+printf 'alpha\nbeta\n' > "$MESHASSISTANT_LOG"
+echo "logtail_small=$(show_log_tail | tr '\n' '|')"
+
+awk 'BEGIN { for (i = 1; i <= 20000; i++) printf "line %05d abcdefghij\\n", i }' > "$MESHASSISTANT_LOG"
+show_log_tail > "$TEST_INITD_STATE/tail.out"
+echo "logtail_marker=$(head -n 1 "$TEST_INITD_STATE/tail.out")"
+echo "logtail_first=$(sed -n '2p' "$TEST_INITD_STATE/tail.out")"
+echo "logtail_last=$(tail -n 1 "$TEST_INITD_STATE/tail.out")"
+echo "logtail_bad=$(tail -n +2 "$TEST_INITD_STATE/tail.out" | grep -cv '^line [0-9][0-9][0-9][0-9][0-9] abcdefghij$')"
+echo "logtail_bytes=$(wc -c < "$TEST_INITD_STATE/tail.out" | tr -d ' ')"
+rm -f "$MESHASSISTANT_LOG"
+echo "logtail_missing=$(show_log_tail; echo $?)"
+
+# 53. The placeholder-BSSID repair restarts the wifi only for a plugin AP that
+#     still runs the ath12k placeholder address on the shell wifi stack.  A
+#     device where the ucode stack is present, a router without a plugin AP, a
+#     correctly addressed BSS and a user AP with no configured macaddr all
+#     stay untouched.
+MESHASSISTANT_MLO_OK=0
+MESHASSISTANT_LOG="$TEST_INITD_STATE/repair.log"
+IW_OUT="$TEST_INITD_STATE/iw.out"
+IW_UP_MODE=fix
+wifi_calls="$TEST_INITD_STATE/wifi.calls"
+iw_placeholder() {
+	cat > "$IW_OUT" <<'IWEOF'
+phy#1
+	Interface phy1-ap0
+		ifindex 12
+		addr 00:03:7f:12:34:56
+		ssid meshassistant_AC
+		type AP
+IWEOF
+}
+iw_fixed() {
+	cat > "$IW_OUT" <<'IWEOF'
+phy#1
+	Interface phy1-ap0
+		ifindex 12
+		addr f4:52:46:9d:db:30
+		ssid meshassistant_AC
+		type AP
+IWEOF
+}
+iw_correct() {
+	cat > "$IW_OUT" <<'IWEOF'
+phy#1
+	Interface phy1-ap0
+		ifindex 12
+		addr f4:52:46:9d:db:30
+		ssid meshassistant_AC
+		type AP
+IWEOF
+}
+iw() { cat "$IW_OUT" 2>/dev/null; }
+wifi() {
+	printf '%s\\n' "$1" >> "$wifi_calls"
+	if [ "$1" = "up" ]; then
+		case "$IW_UP_MODE" in
+			fix) iw_fixed ;;
+			empty) : > "$IW_OUT" ;;
+			*) : ;;
+		esac
+	fi
+}
+repair_reset() {
+	: > "$MESHASSISTANT_LOG"
+	: > "$wifi_calls"
+}
+
+reset_cfg
+uci set wireless.wifi_ap_radio0_band0=wifi-iface
+uci set wireless.wifi_ap_radio0_band0.mode=ap
+uci set wireless.wifi_ap_radio0_band0.macaddr=f4:52:46:9d:db:30
+iw_placeholder
+
+MESHASSISTANT_MLO_OK=1
+repair_reset
+repair_placeholder_bssids >/dev/null
+echo "repair_mlo_calls=$(wc -l < "$wifi_calls" | tr -d ' ')"
+
+MESHASSISTANT_MLO_OK=0
+repair_reset
+uci set wireless.wifi_ap_radio0_band0.macaddr=00:03:7f:12:34:56
+repair_placeholder_bssids >/dev/null
+echo "repair_placeholder_mac_calls=$(wc -l < "$wifi_calls" | tr -d ' ')"
+
+uci set wireless.wifi_ap_radio0_band0.macaddr=f4:52:46:9d:db:30
+iw_correct
+repair_reset
+repair_placeholder_bssids >/dev/null
+echo "repair_correct_calls=$(wc -l < "$wifi_calls" | tr -d ' ')"
+
+iw_placeholder
+repair_reset
+repair_placeholder_bssids > "$TEST_INITD_STATE/repair.out"
+echo "repair_restart_warn=$(grep -c 'Warning' "$TEST_INITD_STATE/repair.out")"
+echo "repair_restart_note=$(grep -c 'restarting the wifi interfaces to apply the configured MAC' "$TEST_INITD_STATE/repair.out")"
+echo "repair_restart_calls=$(tr '\\n' ' ' < "$wifi_calls")"
+
+iw_placeholder
+IW_UP_MODE=none
+repair_reset
+repair_placeholder_bssids > "$TEST_INITD_STATE/repair.out"
+echo "repair_stuck_warn=$(grep -c 'still reports the ath12k placeholder MAC' "$TEST_INITD_STATE/repair.out")"
+echo "repair_stuck_calls=$(wc -l < "$wifi_calls" | tr -d ' ')"
+
+iw_placeholder
+IW_UP_MODE=empty
+repair_reset
+repair_placeholder_bssids > "$TEST_INITD_STATE/repair.out"
+echo "repair_empty_warn=$(grep -c 'no access point came back' "$TEST_INITD_STATE/repair.out")"
+echo "repair_empty_calls=$(wc -l < "$wifi_calls" | tr -d ' ')"
+
+uci del wireless.wifi_ap_radio0_band0
+iw_placeholder
+IW_UP_MODE=fix
+repair_reset
+repair_placeholder_bssids >/dev/null
+echo "repair_unmanaged_calls=$(wc -l < "$wifi_calls" | tr -d ' ')"
 `;
 }
 
@@ -3489,6 +3614,40 @@ function run() {
 		'a station with recent traffic keeps its signal');
 	lib.eq(values.clients_stale, '',
 		'a station inactive longer than the limit is left out');
+
+	lib.eq(values.logtail_small, 'alpha|beta|',
+		'a small run log is printed whole');
+	lib.eq(values.logtail_marker, '... (older entries omitted)',
+		'a log above the tail limit is marked as truncated');
+	lib.eq(values.logtail_first, 'line 17023 abcdefghij',
+		'the truncated log starts at the first complete line');
+	lib.eq(values.logtail_last, 'line 20000 abcdefghij',
+		'the truncated log ends with the newest line');
+	lib.eq(values.logtail_bad, '0', 'the tail contains no partial line');
+	lib.eq(values.logtail_bytes, '65544',
+		'the tail stays inside the rpcd exec reply limit');
+	lib.eq(values.logtail_missing, '0', 'a missing run log is not an error');
+
+	lib.eq(values.repair_mlo_calls, '0',
+		'the ucode wifi stack applies the address itself and is never restarted');
+	lib.eq(values.repair_placeholder_mac_calls, '0',
+		'a section still configured with the placeholder MAC is not repaired');
+	lib.eq(values.repair_correct_calls, '0',
+		'a correctly addressed access point is never restarted');
+	lib.eq(values.repair_restart_warn, '0',
+		'a repaired access point prints no warning');
+	lib.eq(values.repair_restart_note, '1',
+		'the restart is recorded with its reason');
+	lib.eq(values.repair_restart_calls, 'down up ',
+		'the wifi is restarted once to apply the configured address');
+	lib.eq(values.repair_stuck_warn, '1',
+		'a placeholder that survives the restart asks for a reboot');
+	lib.eq(values.repair_stuck_calls, '2',
+		'the restart is attempted only once');
+	lib.eq(values.repair_empty_warn, '1',
+		'a wifi that comes back without an AP reports the failure');
+	lib.eq(values.repair_unmanaged_calls, '0',
+		'a router without a plugin AP section is never restarted');
 
 	if (!stdout.includes('server1_'))
 		lib.ok(false, 'harness produced output');

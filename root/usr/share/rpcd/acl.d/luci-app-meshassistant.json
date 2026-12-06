@@ -16,6 +16,7 @@
 				"/etc/meshassistant/shell/meshassistant.sh roaming": [ "exec" ],
 				"/etc/meshassistant/shell/meshassistant.sh capabilities": [ "exec" ],
 				"/etc/meshassistant/shell/meshassistant.sh backup list": [ "exec" ],
+				"/etc/meshassistant/shell/meshassistant.sh log": [ "exec" ],
 				"/tmp/meshassistant_peers": [ "read" ],
 				"/tmp/meshassistant.log": [ "read" ]
 			},
