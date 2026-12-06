@@ -846,7 +846,7 @@ async function run() {
 
 		lib.eq(o.wifi_id.default, 'meshassistant_AC', 'wifi_id default');
 		lib.eq(depsOf(o.wifi_id),
-			[['mlo', '0'], ['ssid_mode', 'separate'], ['wifi_radio', '^[^,]+(?:,[^,]+)+$'], ['!reverse', true]],
+			[['ssid_mode', 'separate'], ['wifi_radio', '^[^,]+(?:,[^,]+)+$'], ['!reverse', true], ['mlo', '0']],
 			'wifi_id is hidden while separate SSIDs are in effect');
 		lib.eq(o.mesh_id.default, 'meshassistant_AC', 'mesh_id default');
 		lib.eq(o.mesh_id.rmempty, false,
@@ -923,7 +923,7 @@ async function run() {
 		lib.eq(o.wifi_id_radio0.title, 'SSID for radio0',
 			'per-radio SSID is named after its radio');
 		lib.eq(depsOf(o.wifi_id_radio0),
-			[['mlo', '0'], ['ssid_mode', 'separate'], ['wifi_radio', '(^|,)radio0(,|$)']],
+			[['ssid_mode', 'separate'], ['wifi_radio', '(^|,)radio0(,|$)'], ['mlo', '0']],
 			'the first per-radio SSID depends on its own radio');
 		lib.eq(o.wifi_id_radio1.title, 'SSID for radio1',
 			'the second per-radio SSID is named after its radio');
@@ -1971,7 +1971,7 @@ async function run() {
 		}), [ 'SSID for radio0 (2.4 GHz)', 'SSID for radio1 (5 GHz)', 'SSID for radio2 (6 GHz)' ],
 			'a separate SSID is offered for every radio, including 6 GHz');
 		lib.eq(depsOf(o.wifi_id_radio2),
-			[['mlo', '0'], ['ssid_mode', 'separate'], ['wifi_radio', '(^|,)radio2(,|$)']],
+			[['ssid_mode', 'separate'], ['wifi_radio', '(^|,)radio2(,|$)'], ['mlo', '0']],
 			'the 6 GHz SSID follows MLO and SSID mode like the other radios');
 		lib.eq(o.wifi_radio.validate(null, 'radio0,radio1,radio2'), true,
 			'all three radios can serve the regular AP');
@@ -2345,8 +2345,8 @@ async function run() {
 
 		lib.eq(depsOf(o.spectrum_radio0_mode), [
 			[ 'wifi_radio', '(^|,)radio0(,|$)' ],
-			[ 'mlo', '1' ],
-			[ '!reverse', true ]
+			[ '!reverse', true ],
+			[ 'mlo', '1' ]
 		], 'the PHY mode only hides while MLO is on and the radio serves the AP');
 		lib.eq(depsOf(o.spectrum_radio1_channel), [],
 			'the channel does not follow the radio selection');
@@ -3599,6 +3599,49 @@ async function run() {
 			'the LuCI feature fallback hides unsupported modes too');
 		lib.eq(o.default, 'psk2',
 			'the LuCI feature fallback also picks the WPA2-PSK default');
+	}
+
+	/* The 24.10 shell wifi stack has no MLO option: it drops the section and
+	 * leaves the selected radios without an access point.  The probe reports
+	 * mlo=0 there, so the form must hide MLO and everything that depends on
+	 * it while keeping the per-radio AP settings reachable. */
+	{
+		const t = loadView({
+			devices: DEVICES,
+			execReply: { code: 0, stdout: NEIGHBORS },
+			uciValues: {
+				wireless: {
+					radio0: { band: '2g' },
+					radio1: { band: '5g' }
+				}
+			},
+			execReplies: {
+				'/etc/meshassistant/shell/meshassistant.sh capabilities': {
+					code: 0,
+					stdout: 'kvr=0\nwnm=1\ndawn=1\ndawn_running=0\nsae=1\neap=1\nowe=1\nsae_compat=1\nmlo=0\n'
+				}
+			}
+		});
+
+		await t.view.load();
+		await t.view.render();
+
+		const o = t.registry.options;
+
+		lib.eq(o.mlo, undefined,
+			'a stack without MLO support offers no MLO control');
+		lib.eq(depsOf(o.ssid_mode),
+			[['wifi_radio', '^[^,]+(?:,[^,]+)+$']],
+			'ssid_mode only needs two AP radios without MLO support');
+		lib.eq(depsOf(o.wifi_id_radio0),
+			[['ssid_mode', 'separate'], ['wifi_radio', '(^|,)radio0(,|$)']],
+			'the per-radio SSID does not wait for an absent MLO control');
+		lib.eq(depsOf(o.wifi_id),
+			[['ssid_mode', 'separate'], ['wifi_radio', '^[^,]+(?:,[^,]+)+$'], ['!reverse', true]],
+			'a saved MLO flag cannot hide the shared SSID without MLO support');
+		lib.eq(depsOf(o.spectrum_radio0_mode),
+			[['wifi_radio', '(^|,)radio0(,|$)'], ['!reverse', true]],
+			'the PHY mode selector is not gated on an absent MLO control');
 	}
 
 	lib.summary('view');

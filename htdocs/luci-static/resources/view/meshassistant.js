@@ -926,7 +926,7 @@ function parseCapabilities(reply) {
 	 * booleans, everything else is a number (the DAWN respawn count). */
 	const flags = new Set([
 		'kvr', 'wnm', 'dawn', 'dawn_running',
-		'sae', 'eap', 'owe', 'sae_compat'
+		'sae', 'eap', 'owe', 'sae_compat', 'mlo'
 	]);
 
 	for (const line of text.split(/\r?\n/)) {
@@ -944,6 +944,18 @@ function parseCapabilities(reply) {
 		return null;
 
 	return caps;
+}
+
+/*
+ * MLO needs the ucode wifi stack of OpenWrt 25.x; the shell stack of 24.10
+ * has no 'mlo' option and drops the section, which leaves the selected radios
+ * without an access point.  The probe reports mlo=0 there.  When the answer is
+ * unknown (an older script or a failed RPC) keep the feature visible: the
+ * apply script falls back to one access point per radio by itself, and hiding
+ * a working feature would be worse than offering it.
+ */
+function mloSupported(caps) {
+	return !caps || caps.mlo !== false;
 }
 
 /*
@@ -1234,6 +1246,10 @@ return view.extend({
 		s.tab('apmode', _('AP Mode'));
 		s.tab('advanced', _('Advanced Settings'));
 
+		/* Hides every MLO control, and its dependencies, on a wifi stack that
+		 * cannot read the option. */
+		const mloAvailable = mloSupported(this.capabilities);
+
 		let o;
 
 		o = s.taboption('setup', form.Flag, 'enabled', _('Enable Mesh Networking'), _('Toggle this switch to activate or deactivate the Mesh Network on this device according to the settings specified in this configuration.'));
@@ -1267,9 +1283,20 @@ return view.extend({
 		 * With separate SSIDs this field only remains a fallback for radios
 		 * without their own SSID, so hide it unless the shared SSID is the
 		 * one actually configured.  MLO always uses the shared SSID.  The
-		 * radio list is comma-joined, so two or more entries match.
+		 * radio list is comma-joined, so two or more entries match.  Without
+		 * MLO support the saved value is ignored by the apply script, so the
+		 * field must not stay hidden behind it.
 		 */
-		o.depends({ mlo: '0', ssid_mode: 'separate', wifi_radio: /^[^,]+(?:,[^,]+)+$/, '!reverse': true });
+		const sharedSsidDepends = {
+			ssid_mode: 'separate',
+			wifi_radio: /^[^,]+(?:,[^,]+)+$/,
+			'!reverse': true
+		};
+
+		if (mloAvailable)
+			sharedSsidDepends.mlo = '0';
+
+		o.depends(sharedSsidDepends);
 
 		o = s.taboption('setup', form.MultiValue, 'wifi_radio', _('Regular AP Radio'), _('Select one or more radios (2.4 GHz, 5 GHz and 6 GHz) for the regular WiFi access point. The SSID for each radio can be configured below.'));
 
@@ -1310,23 +1337,27 @@ return view.extend({
 		 * read an inactive option as null, so hiding MLO would hide SSID Mode
 		 * and the per-radio SSIDs as well.  The validator below keeps MLO off
 		 * unless exactly two radios are selected, which is all the driver and
-		 * the setup script support.
+		 * the setup script support.  On a wifi stack without MLO support the
+		 * whole control is left out: the apply script would ignore it and
+		 * configure one access point per radio anyway.
 		 */
-		o = s.taboption('setup', form.Flag, 'mlo', _('Enable MLO'), _('Combine two selected radios into one Wi-Fi 7 Multi-Link Operation (MLO) access point. The radios are switched to EHT mode. MLO requires exactly two radios.'));
-		o.default = '0';
-		o.depends('wifi_radio', /^[^,]+(?:,[^,]+)+$/);
-		/*
-		 * The checkbox widget always hands its enabled value ("1") to the
-		 * validator, so read the live checkbox state and the radio
-		 * selection from the form instead of the passed value.
-		 */
-		o.validate = function(section_id) {
-			if (this.formvalue(section_id) == '1' &&
-			    listValues(wifiRadioOption.formvalue(section_id)).length !== 2)
-				return _('MLO requires exactly two radios.');
+		if (mloAvailable) {
+			o = s.taboption('setup', form.Flag, 'mlo', _('Enable MLO'), _('Combine two selected radios into one Wi-Fi 7 Multi-Link Operation (MLO) access point. The radios are switched to EHT mode. MLO requires exactly two radios.'));
+			o.default = '0';
+			o.depends('wifi_radio', /^[^,]+(?:,[^,]+)+$/);
+			/*
+			 * The checkbox widget always hands its enabled value ("1") to the
+			 * validator, so read the live checkbox state and the radio
+			 * selection from the form instead of the passed value.
+			 */
+			o.validate = function(section_id) {
+				if (this.formvalue(section_id) == '1' &&
+				    listValues(wifiRadioOption.formvalue(section_id)).length !== 2)
+					return _('MLO requires exactly two radios.');
 
-			return true;
-		};
+				return true;
+			};
+		}
 
 		/*
 		 * SSID Mode only matters once a second radio is selected; the
@@ -1336,7 +1367,11 @@ return view.extend({
 		o.value('same', _('Same SSID'));
 		o.value('separate', _('Separate SSIDs'));
 		o.default = 'same';
-		o.depends({ mlo: '0', wifi_radio: /^[^,]+(?:,[^,]+)+$/ });
+
+		if (mloAvailable)
+			o.depends({ mlo: '0', wifi_radio: /^[^,]+(?:,[^,]+)+$/ });
+		else
+			o.depends('wifi_radio', /^[^,]+(?:,[^,]+)+$/);
 
 		for (const [ value ] of this.apRadios) {
 			const band = BAND_NAMES[radioBand(value)];
@@ -1345,11 +1380,16 @@ return view.extend({
 			o = s.taboption('setup', form.Value, 'wifi_id_' + value,
 				_('SSID for %s').format(radioLabel),
 				_('SSID used by this radio when separate SSIDs are enabled. Leave empty to use the shared SSID.'));
-			o.depends({
-				mlo: '0',
+
+			const ssidDepends = {
 				ssid_mode: 'separate',
 				wifi_radio: new RegExp('(^|,)' + value + '(,|$)')
-			});
+			};
+
+			if (mloAvailable)
+				ssidDepends.mlo = '0';
+
+			o.depends(ssidDepends);
 		}
 
 		o = s.taboption('setup', form.ListValue, 'apRadio', _('Mesh Radio'), _('Select one radio interface for mesh backhaul traffic.'));
@@ -1579,12 +1619,18 @@ return view.extend({
 			 * overwritten.  Inverted, the rule hides the selector only when
 			 * the radio is one of the AP radios and MLO is on; every other
 			 * radio keeps its selector whatever the basic setup selects.
+			 * Without MLO support nothing forces EHT, so the radio condition
+			 * alone applies.
 			 */
-			modeOpt.depends({
+			const modeDepends = {
 				wifi_radio: new RegExp('(^|,)' + radio + '(,|$)'),
-				mlo: '1',
 				'!reverse': true
-			});
+			};
+
+			if (mloAvailable)
+				modeDepends.mlo = '1';
+
+			modeOpt.depends(modeDepends);
 
 			let widthOpt;
 

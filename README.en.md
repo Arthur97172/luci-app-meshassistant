@@ -24,7 +24,7 @@ The package lives under **Network → Mesh Assistant**
 | --- | --- |
 | Three roles | Server (gateway), Node and Client |
 | Regular AP + mesh backhaul | The regular WiFi can use up to two of 2.4 GHz, 5 GHz and 6 GHz with the same SSID, while the mesh backhaul picks its own radio; the mesh radio is single-select |
-| MLO | With two regular AP radios, MLO combines them into a single Wi-Fi 7 multi-link access point; the selected radios are switched to EHT mode |
+| MLO | With two regular AP radios, MLO combines them into a single Wi-Fi 7 multi-link access point; the selected radios are switched to EHT mode. MLO needs the ucode wifi scripts of OpenWrt 25.x; the 24.10 shell scripts cannot span several radios with one access point, so the option is not offered there and the plugin configures one regular AP per radio instead |
 | Wired backhaul | Optionally dedicate one LAN port to the mesh: wired is used while the cable is connected, and the mesh radio takes over when it is not |
 | Mesh status | Reads `batctl n`, `iw` plus the peer announcements, and shows the active node count plus the remote and local host rows: interface, node MAC, the router's own LAN address, signal strength, load, channel utilization, link rate and the last-seen time; the tab refreshes every 10 seconds while it is open (paused in a background browser tab or on another tab, and refreshed immediately when switched back); it also checks the wpad build and hints when 802.11k/v is supported but client roaming is still off |
 | Background apply | The script detaches from the page and only performs non-destructive network/wireless reloads, so the request cannot time out or drop the browser |
@@ -101,7 +101,9 @@ and `luci-i18n-meshassistant-zh-cn` are produced together.
    Regular AP Radio field accepts up to two
    of 2.4 GHz, 5 GHz and 6 GHz; all selected radios use the same WiFi Network
    SSID. With two radios selected, **Enable MLO** combines them into a single
-   Wi-Fi 7 multi-link access point (the radios switch to EHT mode). Every
+   Wi-Fi 7 multi-link access point (the radios switch to EHT mode); the
+   option is only offered when the installed wifi scripts support MLO, and
+   older releases such as 24.10 get one regular AP per radio instead. Every
    device must use the same mesh radio, mesh SSID, encryption type and
    password. The server can also set **DHCP DNS Server** in
    **Basic Setup** to choose the DNS server sent to clients as DHCP option 6;

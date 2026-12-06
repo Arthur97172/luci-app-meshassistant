@@ -1735,6 +1735,28 @@ sae_compat_supported() {
     return 1
 }
 
+# MLO needs the ucode wifi stack of OpenWrt 25.x: it is the only one that
+# reads the 'mlo' option and lets one access point span several radios.  The
+# shell stack of 24.10 has no such option; it silently drops a wifi-iface that
+# names two devices, and the selected radios end up with no access point at
+# all.  The ucode stack brings its own netifd handler, so the presence of that
+# handler is the sign that the option is understood.
+mlo_supported() {
+    local f
+
+    if [ -n "${MESHASSISTANT_MLO_OK:-}" ]; then
+        [ "$MESHASSISTANT_MLO_OK" = 1 ]
+        return
+    fi
+
+    for f in /lib/netifd/wireless.uc /usr/share/ucode/wifi/iface.uc; do
+        [ -f "$f" ] || continue
+        grep -q 'mlo' "$f" 2>/dev/null && return 0
+    done
+
+    return 1
+}
+
 radio_is_6g() {
     [ "$(uci -q get wireless.$1.band)" = '6g' ]
 }
@@ -1772,7 +1794,7 @@ roaming_report() {
 
 capabilities() {
     local kvr=0 wnm=0 dawn=0 dawn_running=0 restarts=""
-    local sae=0 eap=0 owe=0 sae_compat=0
+    local sae=0 eap=0 owe=0 sae_compat=0 mlo=0
 
     [ "$(uci -q get meshassistant.config.kvr)" = 1 ] && kvr=1
     wnm_supported && wnm=1
@@ -1780,6 +1802,7 @@ capabilities() {
     hostapd_feature eap && eap=1
     hostapd_feature owe && owe=1
     sae_compat_supported && sae_compat=1
+    mlo_supported && mlo=1
     if [ -x /etc/init.d/dawn ]; then
         dawn=1
         # An installed but stopped service steers nothing, so the status
@@ -1795,8 +1818,8 @@ capabilities() {
 
     printf 'kvr=%s\nwnm=%s\ndawn=%s\ndawn_running=%s\n' \
         "$kvr" "$wnm" "$dawn" "$dawn_running"
-    printf 'sae=%s\neap=%s\nowe=%s\nsae_compat=%s\n' \
-        "$sae" "$eap" "$owe" "$sae_compat"
+    printf 'sae=%s\neap=%s\nowe=%s\nsae_compat=%s\nmlo=%s\n' \
+        "$sae" "$eap" "$owe" "$sae_compat" "$mlo"
     if [ -n "$restarts" ]; then
         printf 'dawn_restarts=%s\n' "$restarts"
     fi
@@ -2094,7 +2117,7 @@ apply_spectrum_settings() {
 # key and KVR settings; the SSID is shared unless ssid_mode is 'separate'.
 setup_ap_radios() {
     local radio managed count=0 radio_ssid configured_ssid mobility_seed
-    local kept dropped ap_open needed needed_label
+    local kept dropped ap_open needed needed_label mlo_available=0
 
     WIFI_ID=$(uci -q get meshassistant.config.wifi_id)
     WIFI_RADIOS=$(uci -q get meshassistant.config.wifi_radio)
@@ -2220,10 +2243,22 @@ setup_ap_radios() {
         count=$((count + 1))
     done
 
+    # The 24.10 shell wifi stack has no MLO option: it drops a section that
+    # names two devices, and both radios then lose their access point.  Fall
+    # back to one access point per radio instead of writing a section the
+    # installed stack cannot use.
+    if [ "$MLO_ENABLED" = 1 ]; then
+        if mlo_supported; then
+            mlo_available=1
+        else
+            echo "The installed wifi stack has no MLO support; configuring one access point per radio instead."
+        fi
+    fi
+
     # MLO combines exactly two radios into one access point.  Ignore a saved
     # flag for any other selection, so a later change to one radio cannot
     # leave a half-configured MLD behind.
-    if [ "$MLO_ENABLED" = 1 ] && [ "$count" -eq 2 ]; then
+    if [ "$mlo_available" = 1 ] && [ "$count" -eq 2 ]; then
         echo "Configuring one MLO access point on $WIFI_RADIOS (SSID '$WIFI_ID')"
 
         for radio in $WIFI_RADIOS; do

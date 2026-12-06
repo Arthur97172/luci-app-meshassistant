@@ -142,6 +142,7 @@ MESHASSISTANT_SYS_CLASS_NET="$TEST_INITD_STATE/sys-net"
 # Individual cases override these to model a stripped-down wpad build.
 export MESHASSISTANT_HOSTAPD_FEATURES='sae eap owe'
 export MESHASSISTANT_SAE_COMPAT_OK=1
+export MESHASSISTANT_MLO_OK=1
 
 ${src}
 
@@ -684,6 +685,26 @@ echo "mlo_htmode0=$(get_or_unset wireless.radio0.htmode)"
 echo "mlo_htmode1=$(get_or_unset wireless.radio1.htmode)"
 echo "mlo_managed=$(get_or_unset meshassistant.config.ap_radios_managed)"
 
+# 4e2. The 24.10 shell wifi stack has no MLO option; it drops the section and
+#      leaves both radios without an access point.  The plugin has to fall back
+#      to one access point per radio and remove the MLD an earlier run saved.
+reset_cfg
+uci set meshassistant.config.wifi_radio='radio0 radio1'
+uci set meshassistant.config.mlo=1
+uci set meshassistant.config.encryption=1
+uci set meshassistant.config.key='secret123'
+uci set wireless.radio0.htmode=HE40
+uci set wireless.radio1.htmode=EHT160
+uci set wireless.wifi_ap_mlo=wifi-iface
+uci set wireless.wifi_ap_mlo.mlo=1
+uci set wireless.wifi_ap_mlo.mode=ap
+MESHASSISTANT_MLO_OK=0 setup_ap_radios >/dev/null 2>&1
+echo "nomlo_section=$(get_or_unset wireless.wifi_ap_mlo)"
+echo "nomlo_ap0=$(get_or_unset wireless.wifi_ap_radio0)"
+echo "nomlo_ap1=$(get_or_unset wireless.wifi_ap_radio1)"
+echo "nomlo_ssid0=$(get_or_unset wireless.wifi_ap_radio0.ssid)"
+echo "nomlo_htmode0=$(get_or_unset wireless.radio0.htmode)"
+
 # 4f. MLO is ignored unless exactly two radios are selected; an MLD section
 #     left by an earlier run is removed and the radio htmode is untouched.
 reset_cfg
@@ -970,6 +991,10 @@ echo "lock_second_msg=$(cat "$TEST_INITD_STATE/lock.err")"
 reset_cfg
 wnm_supported() { return 0; }
 echo "caps_off_supported=$(capabilities | tr '\n' '|')"
+
+# A stack without MLO support reports it, so the form can hide the control
+# instead of writing a section the stack would drop.
+echo "caps_no_mlo=$(MESHASSISTANT_MLO_OK=0 capabilities | tr '\n' '|')"
 
 reset_cfg
 uci set meshassistant.config.kvr=1
@@ -2609,6 +2634,17 @@ function run() {
 	lib.eq(values.mlo_htmode1, 'EHT160', 'EHT htmode is kept for MLO');
 	lib.eq(values.mlo_managed, 'radio0 radio1', 'MLO still records the managed radios');
 
+	lib.eq(values.nomlo_section, 'UNSET',
+		'a stack without MLO support drops the MLD section');
+	lib.eq(values.nomlo_ap0, 'wifi-iface',
+		'a stack without MLO support configures the first radio AP');
+	lib.eq(values.nomlo_ap1, 'wifi-iface',
+		'a stack without MLO support configures the second radio AP');
+	lib.eq(values.nomlo_ssid0, 'meshassistant_AC',
+		'the fallback AP uses the shared SSID');
+	lib.eq(values.nomlo_htmode0, 'HE40',
+		'the fallback does not force EHT on the radios');
+
 	lib.eq(values.one_radio_ap, 'wifi-iface',
 		'MLO with one radio falls back to a per-radio AP');
 	lib.eq(values.one_radio_mlo, 'UNSET',
@@ -2762,21 +2798,23 @@ function run() {
 	lib.ok((values.lock_second_msg || '').includes('already running'),
 		'the lock refusal says another operation is running', values.lock_second_msg);
 
-	lib.eq(values.caps_off_supported, 'kvr=0|wnm=1|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|',
+	lib.eq(values.caps_off_supported, 'kvr=0|wnm=1|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|',
 		'the status hint reports a supported device with roaming off and DAWN stopped');
-	lib.eq(values.caps_on_unsupported, 'kvr=1|wnm=0|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|',
+	lib.eq(values.caps_no_mlo, 'kvr=0|wnm=1|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=0|',
+		'the status hint reports a wifi stack without MLO support');
+	lib.eq(values.caps_on_unsupported, 'kvr=1|wnm=0|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|',
 		'the status hint reports missing 802.11v while roaming is on');
-	lib.eq(values.caps_no_dawn, 'kvr=0|wnm=1|dawn=0|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|',
+	lib.eq(values.caps_no_dawn, 'kvr=0|wnm=1|dawn=0|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|',
 		'the status hint reports a missing DAWN install');
-	lib.eq(values.caps_dawn_stopped, 'kvr=0|wnm=1|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|',
+	lib.eq(values.caps_dawn_stopped, 'kvr=0|wnm=1|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|',
 		'an installed but stopped DAWN is reported as not running');
-	lib.eq(values.caps_dawn_running, 'kvr=0|wnm=1|dawn=1|dawn_running=1|sae=1|eap=1|owe=1|sae_compat=1|',
+	lib.eq(values.caps_dawn_running, 'kvr=0|wnm=1|dawn=1|dawn_running=1|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|',
 		'a running DAWN is reported as running');
 	lib.eq(values.caps_dawn_restarts,
-		'kvr=0|wnm=1|dawn=1|dawn_running=1|sae=1|eap=1|owe=1|sae_compat=1|dawn_restarts=7|',
+		'kvr=0|wnm=1|dawn=1|dawn_running=1|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|dawn_restarts=7|',
 		'a running DAWN reports its procd respawn count');
 	lib.eq(values.caps_dawn_restarts_unknown,
-		'kvr=0|wnm=1|dawn=1|dawn_running=1|sae=1|eap=1|owe=1|sae_compat=1|',
+		'kvr=0|wnm=1|dawn=1|dawn_running=1|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|',
 		'the respawn count is omitted when procd cannot report it');
 	lib.eq(values.caps_rc, '0',
 		'the probe succeeds even when the respawn count is unavailable');
