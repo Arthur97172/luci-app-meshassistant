@@ -176,6 +176,27 @@ html.dark .meshassistant-note {
 }
 
 /*
+ * Inset the roaming hint like the rest of the card text.
+ *
+ * Argon's ".container .alert-message" rule (admin.css) switches the banner
+ * from its floating default to "position: relative; width: 100%", so an
+ * alert placed directly in a .cbi-section spans the whole card and its
+ * border touches the card edges while the headings around it stay inset.
+ * Pull the box back by the card's horizontal inset; the padding inside the
+ * banner already uses the same value, so the text lines up with the h3 and
+ * description above it.  The extra class beats the theme's: the selector
+ * below is more specific than ".container .alert-message".
+ */
+.meshassistant-status-sections > .cbi-section > .alert-message {
+	position: static;
+	left: auto;
+	top: auto;
+	transform: none;
+	width: auto;
+	margin-inline: var(--section-inset, 1.25rem);
+}
+
+/*
  * Mesh Status table.
  *
  * Thirteen columns need more width than a narrow window offers.  The scroll
