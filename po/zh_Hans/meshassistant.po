@@ -561,3 +561,48 @@ msgstr "按频段自定义阈值"
 
 msgid "Show a Good and Bad threshold for every band. When unchecked, all bands use the shared thresholds above."
 msgstr "勾选后可为每个频段单独设置良好和较差阈值；不勾选时所有频段使用上面的共享阈值。"
+
+msgid "Fast Roaming Mode"
+msgstr "快速漫游方式"
+
+msgid "Choose how the fast transition is negotiated. Over the air sends it to the new access point; over the DS passes it through the old one, which some clients handle better."
+msgstr "选择快速切换的协商方式。空口方式直接与新接入点协商；经 DS 方式通过原接入点转发，部分客户端处理得更好。"
+
+msgid "Over the air"
+msgstr "空口"
+
+msgid "Over the DS"
+msgstr "经 DS"
+
+msgid "Roaming Diagnostics"
+msgstr "漫游诊断"
+
+msgid "Client roaming state on this device."
+msgstr "本设备的客户端漫游状态。"
+
+msgid "Item"
+msgstr "项目"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "On"
+msgstr "开启"
+
+msgid "Off"
+msgstr "关闭"
+
+msgid "Unsupported"
+msgstr "不支持"
+
+msgid "Not installed"
+msgstr "未安装"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Running (%d restarts)"
+msgstr "运行中（重启 %d 次）"

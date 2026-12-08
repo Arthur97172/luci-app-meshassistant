@@ -1824,7 +1824,7 @@ roaming_report() {
 
 capabilities() {
     local kvr=0 wnm=0 dawn=0 dawn_running=0 restarts=""
-    local sae=0 eap=0 owe=0 sae_compat=0 mlo=0
+    local sae=0 eap=0 owe=0 sae_compat=0 mlo=0 ft=0 ft_over_ds=0
 
     [ "$(uci -q get meshassistant.config.kvr)" = 1 ] && kvr=1
     wnm_supported && wnm=1
@@ -1833,6 +1833,8 @@ capabilities() {
     hostapd_feature owe && owe=1
     sae_compat_supported && sae_compat=1
     mlo_supported && mlo=1
+    [ "$(uci -q get meshassistant.config.ft)" != 0 ] && ft=1
+    [ "$(uci -q get meshassistant.config.ft_over_ds)" = 1 ] && ft_over_ds=1
     if [ -x /etc/init.d/dawn ]; then
         dawn=1
         # An installed but stopped service steers nothing, so the status
@@ -1850,6 +1852,7 @@ capabilities() {
         "$kvr" "$wnm" "$dawn" "$dawn_running"
     printf 'sae=%s\neap=%s\nowe=%s\nsae_compat=%s\nmlo=%s\n' \
         "$sae" "$eap" "$owe" "$sae_compat" "$mlo"
+    printf 'ft=%s\nft_over_ds=%s\n' "$ft" "$ft_over_ds"
     if [ -n "$restarts" ]; then
         printf 'dawn_restarts=%s\n' "$restarts"
     fi
@@ -1905,7 +1908,7 @@ configure_ap_iface() {
     if [ "${FT_ENABLED:-1}" = 1 ]; then
         uci set wireless.$section.ieee80211r='1'
         uci set wireless.$section.mobility_domain="$MOBILITY_DOMAIN"
-        uci set wireless.$section.ft_over_ds='0'
+        uci set wireless.$section.ft_over_ds="$FT_OVER_DS"
         uci set wireless.$section.ft_psk_generate_local='0'
     else
         uci -q delete wireless.$section.ieee80211r
@@ -2158,6 +2161,11 @@ setup_ap_radios() {
     [ -n "$KVR_ENABLED" ] || KVR_ENABLED=0
     FT_ENABLED=$(uci -q get meshassistant.config.ft)
     [ -n "$FT_ENABLED" ] || FT_ENABLED=1
+    # 802.11r fast transition either exchanges the FT frames directly over the
+    # air or tunnels them over the DS through the current AP.  The air path is
+    # what almost every client implements, so it stays the default.
+    FT_OVER_DS=$(uci -q get meshassistant.config.ft_over_ds)
+    [ "$FT_OVER_DS" = 1 ] || FT_OVER_DS=0
     MLO_ENABLED=$(uci -q get meshassistant.config.mlo)
     SSID_MODE=$(uci -q get meshassistant.config.ssid_mode)
     [ -z "$SSID_MODE" ] && SSID_MODE='same'

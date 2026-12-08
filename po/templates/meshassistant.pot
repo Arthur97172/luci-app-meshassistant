@@ -559,3 +559,48 @@ msgstr ""
 
 msgid "Show a Good and Bad threshold for every band. When unchecked, all bands use the shared thresholds above."
 msgstr ""
+
+msgid "Fast Roaming Mode"
+msgstr ""
+
+msgid "Choose how the fast transition is negotiated. Over the air sends it to the new access point; over the DS passes it through the old one, which some clients handle better."
+msgstr ""
+
+msgid "Over the air"
+msgstr ""
+
+msgid "Over the DS"
+msgstr ""
+
+msgid "Roaming Diagnostics"
+msgstr ""
+
+msgid "Client roaming state on this device."
+msgstr ""
+
+msgid "Item"
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "On"
+msgstr ""
+
+msgid "Off"
+msgstr ""
+
+msgid "Unsupported"
+msgstr ""
+
+msgid "Not installed"
+msgstr ""
+
+msgid "Running"
+msgstr ""
+
+msgid "Stopped"
+msgstr ""
+
+msgid "Running (%d restarts)"
+msgstr ""

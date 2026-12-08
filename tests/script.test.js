@@ -819,6 +819,18 @@ echo "ft_off_md=$(get_or_unset wireless.wifi_ap_radio1.mobility_domain)"
 echo "ft_off_ds=$(get_or_unset wireless.wifi_ap_radio1.ft_over_ds)"
 echo "ft_off_psk=$(get_or_unset wireless.wifi_ap_radio1.ft_psk_generate_local)"
 
+# 4h1b. The fast transition mode is written from the form and defaults to the
+#       over-the-air path.
+reset_cfg
+uci set meshassistant.config.ft_over_ds=1
+setup_ap_radios >/dev/null 2>&1
+echo "ft_ds=$(get_or_unset wireless.wifi_ap_radio1.ft_over_ds)"
+
+reset_cfg
+uci set meshassistant.config.ft_over_ds=0
+setup_ap_radios >/dev/null 2>&1
+echo "ft_air=$(get_or_unset wireless.wifi_ap_radio1.ft_over_ds)"
+
 # 4h2. An unset Mobility Domain is derived from the Mesh SSID, so every node
 #      of one mesh gets the same value.
 reset_cfg
@@ -1035,6 +1047,16 @@ capabilities >/dev/null 2>&1
 echo "caps_rc=$?"
 unset -f ubus jsonfilter
 rm -f "$TEST_INITD_STATE/dawn.running"
+
+# The fast-roaming switch and its mode travel with the probe, so the status
+# page can show 802.11k, 802.11v and 802.11r apart.
+reset_cfg
+uci set meshassistant.config.ft=0
+echo "caps_ft_off=$(capabilities | tr '\n' '|')"
+
+reset_cfg
+uci set meshassistant.config.ft_over_ds=1
+echo "caps_ft_ds=$(capabilities | tr '\n' '|')"
 
 # 4h7. The roaming report lists hostapd's transition counters per BSS, one
 #      line per interface, so the view can tell steering actually happens.
@@ -2808,6 +2830,10 @@ function run() {
 		'turning 802.11r off removes a stale ft_over_ds');
 	lib.eq(values.ft_off_psk, 'UNSET',
 		'turning 802.11r off removes a stale ft_psk_generate_local');
+	lib.eq(values.ft_ds, '1',
+		'the over-the-DS fast transition mode is written to the AP');
+	lib.eq(values.ft_air, '0',
+		'the over-the-air fast transition mode stays the default');
 
 	lib.ok(/^[0-9a-f]{4}$/.test(values.mobility_derived || ''),
 		'the derived mobility domain is four hex digits', values.mobility_derived);
@@ -2923,26 +2949,32 @@ function run() {
 	lib.ok((values.lock_second_msg || '').includes('already running'),
 		'the lock refusal says another operation is running', values.lock_second_msg);
 
-	lib.eq(values.caps_off_supported, 'kvr=0|wnm=1|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|',
+	lib.eq(values.caps_off_supported, 'kvr=0|wnm=1|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|ft=1|ft_over_ds=0|',
 		'the status hint reports a supported device with roaming off and DAWN stopped');
-	lib.eq(values.caps_no_mlo, 'kvr=0|wnm=1|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=0|',
+	lib.eq(values.caps_no_mlo, 'kvr=0|wnm=1|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=0|ft=1|ft_over_ds=0|',
 		'the status hint reports a wifi stack without MLO support');
-	lib.eq(values.caps_on_unsupported, 'kvr=1|wnm=0|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|',
+	lib.eq(values.caps_on_unsupported, 'kvr=1|wnm=0|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|ft=1|ft_over_ds=0|',
 		'the status hint reports missing 802.11v while roaming is on');
-	lib.eq(values.caps_no_dawn, 'kvr=0|wnm=1|dawn=0|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|',
+	lib.eq(values.caps_no_dawn, 'kvr=0|wnm=1|dawn=0|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|ft=1|ft_over_ds=0|',
 		'the status hint reports a missing DAWN install');
-	lib.eq(values.caps_dawn_stopped, 'kvr=0|wnm=1|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|',
+	lib.eq(values.caps_dawn_stopped, 'kvr=0|wnm=1|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|ft=1|ft_over_ds=0|',
 		'an installed but stopped DAWN is reported as not running');
-	lib.eq(values.caps_dawn_running, 'kvr=0|wnm=1|dawn=1|dawn_running=1|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|',
+	lib.eq(values.caps_dawn_running, 'kvr=0|wnm=1|dawn=1|dawn_running=1|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|ft=1|ft_over_ds=0|',
 		'a running DAWN is reported as running');
 	lib.eq(values.caps_dawn_restarts,
-		'kvr=0|wnm=1|dawn=1|dawn_running=1|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|dawn_restarts=7|',
+		'kvr=0|wnm=1|dawn=1|dawn_running=1|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|ft=1|ft_over_ds=0|dawn_restarts=7|',
 		'a running DAWN reports its procd respawn count');
 	lib.eq(values.caps_dawn_restarts_unknown,
-		'kvr=0|wnm=1|dawn=1|dawn_running=1|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|',
+		'kvr=0|wnm=1|dawn=1|dawn_running=1|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|ft=1|ft_over_ds=0|',
 		'the respawn count is omitted when procd cannot report it');
 	lib.eq(values.caps_rc, '0',
 		'the probe succeeds even when the respawn count is unavailable');
+	lib.eq(values.caps_ft_off,
+		'kvr=0|wnm=1|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|ft=0|ft_over_ds=0|',
+		'the probe reports fast roaming switched off');
+	lib.eq(values.caps_ft_ds,
+		'kvr=0|wnm=1|dawn=1|dawn_running=0|sae=1|eap=1|owe=1|sae_compat=1|mlo=1|ft=1|ft_over_ds=1|',
+		'the probe reports the over-the-DS fast transition mode');
 
 	lib.eq(values.roaming_report,
 		'bss phy0.0-ap0 2462 40 26 3|bss phy0.1-ap0 5180 - - -|',

@@ -996,6 +996,15 @@ async function run() {
 
 		lib.eq(o.kvr.default, '0', 'kvr default');
 		lib.eq(o.ft.default, '1', 'ft default');
+		lib.eq(o.ft_over_ds.__kind, 'ListValue',
+			'the fast roaming mode is a choice list');
+		lib.eq(o.ft_over_ds.values.map(v => v[0]), [ '0', '1' ],
+			'ft_over_ds offers over-the-air and over-the-DS');
+		lib.eq(o.ft_over_ds.values.map(v => v[1]),
+			[ 'Over the air', 'Over the DS' ], 'ft_over_ds choice labels');
+		lib.eq(o.ft_over_ds.default, '0', 'ft_over_ds defaults to over the air');
+		lib.eq(depsOf(o.ft_over_ds), [['ft', '1']],
+			'the fast roaming mode depends on fast roaming');
 		lib.eq(o.mobility_domain.default, '4f57', 'mobility_domain default');
 		lib.eq(o.mobility_domain.datatype, 'and(hexstring,rangelength(4,4))',
 			'mobility_domain datatype');
@@ -3435,6 +3444,93 @@ async function run() {
 		text = textOf(statusPane);
 		lib.ok(text.includes('41') && text.includes('27') && text.includes('4'),
 			'a status refresh updates the roaming counters');
+	}
+
+	/*
+	 * The diagnostics card sits under the roaming activity panel and repeats
+	 * its five-column grid, so "Item" and "Status" line up with "Interface"
+	 * and "Frequency" above them.
+	 */
+	{
+		const CAPS_KEY = '/etc/meshassistant/shell/meshassistant.sh capabilities';
+		const t = loadView({
+			uciValues: {
+				meshassistant: { config: { mobility_domain: '4f57' } }
+			},
+			execReplies: {
+				'/etc/meshassistant/shell/meshassistant.sh roaming': {
+					code: 0,
+					stdout: 'bss phy0.0-ap0 2462 40 26 3'
+				},
+				[CAPS_KEY]: {
+					code: 0,
+					stdout: 'kvr=1\nwnm=1\ndawn=1\ndawn_running=1\n' +
+						'ft=1\nft_over_ds=0\ndawn_restarts=3\n'
+				}
+			}
+		});
+
+		await t.view.load();
+		const root = await t.view.render();
+		const text = textOf(root);
+
+		lib.ok(text.includes('Roaming Diagnostics'),
+			'the status page shows a roaming diagnostics card');
+		lib.ok(text.includes('Client roaming state on this device.'),
+			'the diagnostics card explains what it shows');
+		lib.eq(tableTitles(root), [ 'Item', 'Status', '', '', '' ],
+			'the diagnostics table repeats the five-column grid');
+
+		const diagnostics = nodesByClass(root, 'meshassistant-diagnostics-table');
+
+		lib.eq(diagnostics.length, 1, 'one diagnostics table is rendered');
+		lib.ok(textOf(diagnostics[0]).includes('802.11k'),
+			'the diagnostics table reports 802.11k');
+		lib.ok(textOf(diagnostics[0]).includes('802.11v'),
+			'the diagnostics table reports 802.11v');
+		lib.ok(textOf(diagnostics[0]).includes('802.11r'),
+			'the diagnostics table reports 802.11r');
+		lib.ok(textOf(diagnostics[0]).includes('Fast Roaming Mode'),
+			'the diagnostics table reports the fast roaming mode');
+		lib.ok(textOf(diagnostics[0]).includes('Over the air'),
+			'the diagnostics table names the over-the-air mode');
+		lib.ok(textOf(diagnostics[0]).includes('Mobility Domain') &&
+			textOf(diagnostics[0]).includes('4f57'),
+			'the diagnostics table reports the mobility domain');
+		lib.ok(textOf(diagnostics[0]).includes('DAWN'),
+			'the diagnostics table reports DAWN');
+		lib.ok(textOf(diagnostics[0]).includes('Running (3 restarts)'),
+			'the diagnostics table reports the DAWN respawn count');
+
+		const cards = nodesByClass(root, 'cbi-section');
+
+		const roaming = cards.findIndex(c => textOf(c).includes('Roaming Activity'));
+		const diag = cards.findIndex(c => textOf(c).includes('Roaming Diagnostics'));
+
+		lib.ok(roaming !== -1 && diag > roaming,
+			'the diagnostics card follows the roaming activity panel');
+
+		/* A device without 802.11v or DAWN still gets every row, with the
+		 * exact reason instead of an empty cell. */
+		t.opts.execReplies[CAPS_KEY] = {
+			code: 0,
+			stdout: 'kvr=1\nwnm=0\ndawn=0\ndawn_running=0\nft=1\nft_over_ds=1\n'
+		};
+
+		const pane = root.querySelector('[data-tab-title][data-tab="status"]');
+
+		pane.setAttribute('data-tab-active', 'true');
+
+		await t.registry.timers[0].fn();
+
+		const paneText = textOf(pane);
+
+		lib.ok(paneText.includes('Unsupported'),
+			'the diagnostics table names a missing 802.11v');
+		lib.ok(paneText.includes('Not installed'),
+			'the diagnostics table names a missing DAWN');
+		lib.ok(paneText.includes('Over the DS'),
+			'a refresh follows the over-the-DS fast roaming mode');
 	}
 
 	/*

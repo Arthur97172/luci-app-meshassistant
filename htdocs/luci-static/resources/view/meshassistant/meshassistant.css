@@ -221,6 +221,41 @@ html.dark .meshassistant-note {
 }
 
 /*
+ * The Roaming Diagnostics card repeats the five-column grid of the Roaming
+ * Activity table, so its "Item" and "Status" columns sit exactly under
+ * "Interface" and "Frequency".  A fixed layout keeps the percentage widths
+ * equal in both tables; with the default layout each table would size its
+ * columns from its own content and the headers would drift apart.
+ */
+.meshassistant-status-scroll .meshassistant-status-table.meshassistant-roaming-table,
+.meshassistant-status-scroll .meshassistant-status-table.meshassistant-diagnostics-table {
+	table-layout: fixed;
+	width: 100%;
+}
+
+.meshassistant-roaming-table .tr > :nth-child(1),
+.meshassistant-diagnostics-table .tr > :nth-child(1) {
+	width: 19%;
+}
+
+.meshassistant-roaming-table .tr > :nth-child(2),
+.meshassistant-diagnostics-table .tr > :nth-child(2) {
+	width: 17%;
+}
+
+.meshassistant-roaming-table .tr > :nth-child(3) {
+	width: 21%;
+}
+
+.meshassistant-roaming-table .tr > :nth-child(4) {
+	width: 21%;
+}
+
+.meshassistant-roaming-table .tr > :nth-child(5) {
+	width: 22%;
+}
+
+/*
  * The theme pads every cell for its two- or three-column tables; with
  * thirteen columns that padding alone takes more room than the values.  Use
  * a tighter padding on this table only.

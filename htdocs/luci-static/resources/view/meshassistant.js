@@ -705,6 +705,67 @@ function renderRoaming(rows) {
 }
 
 /*
+ * The state of each roaming standard on its own row instead of a single
+ * "client roaming" switch: 802.11k and 802.11v follow that switch, 802.11r
+ * has a switch and a transition mode of its own, and DAWN is the service that
+ * does the steering.
+ *
+ * The three empty cells repeat the five-column grid of the Roaming Activity
+ * table above, so "Item" sits under "Interface" and "Status" under
+ * "Frequency" without the theme sizing the columns from their own content.
+ */
+function renderDiagnostics(caps) {
+	if (!caps)
+		return null;
+
+	const titles = [ _('Item'), _('Status'), '', '', '' ];
+	const rows = [
+		[ '802.11k', caps.kvr ? _('On') : _('Off') ],
+		[ '802.11v',
+			caps.kvr ? (caps.wnm ? _('On') : _('Unsupported')) : _('Off') ],
+		[ '802.11r', caps.ft ? _('On') : _('Off') ],
+		/* The transition mode and the domain only matter while 802.11r is on;
+		 * the row above already says "Off" when it is not. */
+		[ _('Fast Roaming Mode'),
+			caps.ft ? (caps.ft_over_ds ? _('Over the DS') : _('Over the air')) : '' ],
+		[ _('Mobility Domain'),
+			caps.ft ? (uci.get('meshassistant', 'config', 'mobility_domain') || '') : '' ],
+		[ 'DAWN',
+			!caps.dawn ? _('Not installed') :
+			!caps.dawn_running ? _('Stopped') :
+			(typeof caps.dawn_restarts === 'number' && caps.dawn_restarts > 0)
+				? _('Running (%d restarts)').format(caps.dawn_restarts)
+				: _('Running') ]
+	];
+
+	const table = E('div', {
+		'class': 'table meshassistant-status-table meshassistant-diagnostics-table'
+	}, [
+		E('div', { 'class': 'tr table-titles' },
+			titles.map(function(title) {
+				return E('div', { 'class': 'th' }, [ title ]);
+			}))
+	]);
+
+	for (const row of rows)
+		table.appendChild(E('div', { 'class': 'tr' }, [
+			statusCell(titles[0], row[0], 'meshassistant-cell-host'),
+			statusCell(titles[1], row[1]),
+			E('div', { 'class': 'td' }, [ '' ]),
+			E('div', { 'class': 'td' }, [ '' ]),
+			E('div', { 'class': 'td' }, [ '' ])
+		]));
+
+	return E('div', { 'class': 'cbi-section' }, [
+		E('h3', {}, [ _('Roaming Diagnostics') ]),
+		E('div', { 'class': 'cbi-section-descr' }, [
+			_('Client roaming state on this device.')
+		]),
+		E('div', { 'class': 'meshassistant-status-scroll' }, [ table ])
+	]);
+}
+
+/*
  * Point out when the hardware could do 802.11k/v but client roaming is still
  * off, and when the switch is on while something needed for steering is
  * missing.  This keeps the feature discoverable without turning it on by
@@ -874,7 +935,8 @@ function renderStatus(status, capabilities, dawnUnstable) {
 	return E('div', { 'class': 'meshassistant-status-sections' }, [
 		E('div', { 'class': 'cbi-section' }, children),
 		renderClients(status.clients),
-		renderRoaming(status.roaming)
+		renderRoaming(status.roaming),
+		renderDiagnostics(capabilities)
 	]);
 }
 
@@ -924,7 +986,7 @@ function parseCapabilities(reply) {
 	/* The probe prints switches and counters alike; only these keys are
 	 * booleans, everything else is a number (the DAWN respawn count). */
 	const flags = new Set([
-		'kvr', 'wnm', 'dawn', 'dawn_running',
+		'kvr', 'wnm', 'dawn', 'dawn_running', 'ft', 'ft_over_ds',
 		'sae', 'eap', 'owe', 'sae_compat', 'mlo'
 	]);
 
@@ -1736,6 +1798,18 @@ return view.extend({
 
 		o = s.taboption('advanced', form.Flag, 'ft', _('Fast Roaming (802.11r)'), _('Let clients move between access points without re-authenticating. Uses the Mobility Domain below.'));
 		o.default = '1';
+
+		/*
+		 * The fast transition can go straight to the new access point (over
+		 * the air) or be prepared through the old one (over the DS).  The
+		 * air path is the OpenWrt default and works with every client; the DS
+		 * path is there for clients that negotiate faster that way.
+		 */
+		o = s.taboption('advanced', form.ListValue, 'ft_over_ds', _('Fast Roaming Mode'), _('Choose how the fast transition is negotiated. Over the air sends it to the new access point; over the DS passes it through the old one, which some clients handle better.'));
+		o.value('0', _('Over the air'));
+		o.value('1', _('Over the DS'));
+		o.default = '0';
+		o.depends('ft', '1');
 
 		o = s.taboption('advanced', form.Value, 'mobility_domain', _('Mobility Domain'));
 		o.default = '4f57';
