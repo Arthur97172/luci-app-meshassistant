@@ -1453,6 +1453,60 @@ create_batman_network >/dev/null
 echo "wired_ext_reapply_dev=$(get_or_unset meshassistant.config.wired_backhaul_external_dev)"
 echo "wired_ext_reapply_restore=$(get_or_unset meshassistant.config.wired_backhaul_external_restore)"
 
+# 20a2. A port an earlier apply removed from the LAN bridge is not an
+#       external port: reapplying keeps the netifd-owned mesh_wired hardif,
+#       which is what brings the wired backhaul back after a reboot.
+reset_cfg
+: >"$TEST_INITD_STATE/board.json"
+MESHASSISTANT_BOARD_JSON="$TEST_INITD_STATE/board.json"
+TEST_BOARD_DEVICES='lan2 lan3'
+uci set meshassistant.config.wired_backhaul=lan3
+create_batman_network >/dev/null
+echo "wired_claimed_first_iface=$(get_or_unset network.mesh_wired.device)"
+echo "wired_claimed_first_ports=$(get_or_unset 'network.@device[0].ports')"
+create_batman_network >/dev/null
+echo "wired_claimed_reapply_iface=$(get_or_unset network.mesh_wired.device)"
+echo "wired_claimed_reapply_ext=$(get_or_unset meshassistant.config.wired_backhaul_external_dev)"
+echo "wired_claimed_reapply_ports=$(get_or_unset 'network.@device[0].ports')"
+
+# 20a3. A port a previous release claimed outside netifd is moved back to
+#       the netifd-owned hardif on the next apply.
+reset_cfg
+mkdir -p "$MESHASSISTANT_SYS_CLASS_NET/br-lan" "$MESHASSISTANT_SYS_CLASS_NET/bat0" \
+	"$MESHASSISTANT_SYS_CLASS_NET/lan3"
+ln -sfn ../bat0 "$MESHASSISTANT_SYS_CLASS_NET/lan3/master"
+: >"$TEST_INITD_STATE/board.json"
+MESHASSISTANT_BOARD_JSON="$TEST_INITD_STATE/board.json"
+TEST_BOARD_DEVICES='lan2 lan3'
+: >"$TEST_INITD_STATE/cmd.log"
+batctl() { printf 'batctl %s\n' "$*" >>"$TEST_INITD_STATE/cmd.log"; return 0; }
+uci set 'network.@device[0].ports=lan2'
+uci set meshassistant.config.wired_backhaul=lan3
+uci set meshassistant.config.wired_backhaul_bridge_removed=1
+uci set meshassistant.config.wired_backhaul_restore_port=lan3
+uci set meshassistant.config.wired_backhaul_external_dev=lan3
+create_batman_network >/dev/null
+echo "wired_migrate_iface=$(get_or_unset network.mesh_wired.device)"
+echo "wired_migrate_ext=$(get_or_unset meshassistant.config.wired_backhaul_external_dev)"
+echo "wired_migrate_master=$(netdev_master lan3)"
+echo "wired_migrate_del=$(grep -c 'interface -M del lan3' "$TEST_INITD_STATE/cmd.log")"
+
+# 20a4. A port that is already the mesh_wired device is never mistaken for an
+#       external one, even when board.json declares it as a LAN port.
+reset_cfg
+: >"$TEST_INITD_STATE/board.json"
+MESHASSISTANT_BOARD_JSON="$TEST_INITD_STATE/board.json"
+TEST_BOARD_DEVICES='lan2 lan3'
+uci set 'network.@device[0].ports=lan2'
+uci set network.mesh_wired=interface
+uci set network.mesh_wired.proto=batadv_hardif
+uci set network.mesh_wired.master=bat0
+uci set network.mesh_wired.device=lan3
+uci set meshassistant.config.wired_backhaul=lan3
+create_batman_network >/dev/null
+echo "wired_dedicated_iface=$(get_or_unset network.mesh_wired.device)"
+echo "wired_dedicated_ext=$(get_or_unset meshassistant.config.wired_backhaul_external_dev)"
+
 # 20b. A port the board does not declare as LAN stays refused, even when it
 #      exists and is outside the bridge.
 reset_cfg
@@ -3261,6 +3315,27 @@ function run() {
 		'reapplying the external port keeps its record');
 	lib.eq(values.wired_ext_reapply_restore, '1',
 		'reapplying the external port keeps the restore intent');
+	lib.eq(values.wired_claimed_first_iface, 'lan3',
+		'a bridge port is dedicated through a netifd-owned hardif');
+	lib.eq(values.wired_claimed_reapply_iface, 'lan3',
+		'reapplying a port this script removed keeps the netifd hardif');
+	lib.eq(values.wired_claimed_reapply_ext, 'UNSET',
+		'a port removed from the LAN bridge is not mistaken for an external one');
+	lib.ok(!values.wired_claimed_reapply_ports.split(/\s+/).includes('lan3'),
+		'the reapplied port stays out of the LAN bridge',
+		values.wired_claimed_reapply_ports);
+	lib.eq(values.wired_migrate_iface, 'lan3',
+		'a port claimed outside netifd is moved back to a netifd hardif');
+	lib.eq(values.wired_migrate_ext, 'UNSET',
+		'the external record is dropped after the migration');
+	lib.eq(values.wired_migrate_master, 'bat0',
+		'the migrating port keeps its bat0 membership');
+	lib.eq(values.wired_migrate_del, '0',
+		'the migrating port is not detached from bat0');
+	lib.eq(values.wired_dedicated_iface, 'lan3',
+		'an already dedicated port keeps its netifd interface');
+	lib.eq(values.wired_dedicated_ext, 'UNSET',
+		'an already dedicated port is not re-recorded as external');
 	lib.eq(values.wired_ext_bad_iface, 'UNSET',
 		'a port the board does not declare as LAN is refused');
 	lib.eq(values.wired_ext_bad_dev, 'UNSET',

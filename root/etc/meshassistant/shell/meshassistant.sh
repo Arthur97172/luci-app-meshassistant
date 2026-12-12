@@ -1076,7 +1076,7 @@ remove_wired_backhaul() {
 }
 
 apply_wired_backhaul() {
-    local port section ports speed cur_device cur_external bridge
+    local port section ports speed cur_device cur_external bridge claimed
 
     if ! port=$(wired_backhaul_port); then
         remove_wired_backhaul
@@ -1109,7 +1109,35 @@ apply_wired_backhaul() {
             echo "Removed '$port' from the LAN bridge for wired backhaul."
             ;;
         *)
-            if is_external_lan_port "$port"; then
+            # The port may be missing from the LAN bridge because an earlier
+            # apply removed it for this very hardif.  That port must stay a
+            # netifd-owned mesh_wired interface: the external path attaches it
+            # to bat0 only while the settings are applied, so after a reboot
+            # nothing would bring the wired backhaul back.
+            claimed=0
+            if [ "$(uci -q get network.mesh_wired.device)" = "$port" ]; then
+                claimed=1
+            elif [ "$(uci -q get meshassistant.config.wired_backhaul_bridge_removed)" = 1 ] &&
+                 [ "$(uci -q get meshassistant.config.wired_backhaul_restore_port)" = "$port" ]; then
+                claimed=1
+            fi
+            if [ "$claimed" = 1 ]; then
+                if [ "$cur_external" = "$port" ]; then
+                    # An earlier apply claimed this port outside netifd.  Keep
+                    # the bat0 membership (netifd's setup adds the same
+                    # hardif) and only drop the external record; a reload does
+                    # not re-run the proto setup on an already up interface,
+                    # so detaching here would leave the port unmastered.
+                    bridge=$(lan_bridge_name)
+                    if [ -n "$bridge" ] &&
+                       [ "$(netdev_master "$port")" = "$bridge" ]; then
+                        ip link set dev "$port" nomaster 2>/dev/null
+                    fi
+                    uci -q del meshassistant.config.wired_backhaul_external_dev
+                    uci -q del meshassistant.config.wired_backhaul_external_restore
+                    echo "Moved '$port' back to netifd for wired backhaul."
+                fi
+            elif is_external_lan_port "$port"; then
                 # Attach the port to bat0 after the network reload, outside
                 # netifd; no UCI interface may own it.
                 if uci -q get network.mesh_wired >/dev/null; then
@@ -4112,6 +4140,14 @@ backup_clear() {
 
 if [ "$1" = "ensure-lan-bridge" ]; then
     ensure_lan_bridge_membership
+    exit 0
+fi
+
+# A wired-backhaul port outside netifd is attached to bat0 only while the
+# settings are applied.  The boot hook calls this again so the wired path
+# survives a reboot; it is a no-op when the port is already a bat0 member.
+if [ "$1" = "attach-external-backhaul" ]; then
+    apply_external_backhaul
     exit 0
 fi
 

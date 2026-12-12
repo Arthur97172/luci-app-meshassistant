@@ -70,7 +70,7 @@ lib.eq(acl.write.uci, [ 'meshassistant' ], 'write UCI grant');
 
 const mk = lib.read('Makefile');
 
-lib.ok(/^PKG_VERSION:=2\.9\.8$/m.test(mk), 'version is 2.9.8');
+lib.ok(/^PKG_VERSION:=2\.9\.9$/m.test(mk), 'version is 2.9.9');
 lib.ok(/^PKG_RELEASE:=1$/m.test(mk), 'release is 1');
 lib.ok(/^define Package\/luci-app-meshassistant\/postrm$/m.test(mk),
 	'uninstall hook is defined');
@@ -125,6 +125,8 @@ lib.ok(/log_note "Restoring backup: \$file"/.test(script),
 	'backup restore is timestamped in the run log');
 lib.ok(/^if \[ "\$1" = "daemon" \]; then$/m.test(script),
 	'script has a daemon branch');
+lib.ok(/^if \[ "\$1" = "attach-external-backhaul" \]; then$/m.test(script),
+	'script has an external backhaul attach branch');
 lib.ok(/^if \[ "\$1" = "peer" \]; then$/m.test(script),
 	'script has a peer branch');
 lib.ok(/^if \[ "\$1" = "linkinfo" \]; then$/m.test(script),
@@ -187,6 +189,8 @@ lib.ok(init.includes('meshassistant.config.enabled'),
 	'peer service only starts while the mesh is enabled');
 lib.ok(init.includes('rm -f /tmp/meshassistant_names'),
 	'stopping the service removes the announced client names');
+lib.ok(init.includes('/etc/meshassistant/shell/meshassistant.sh attach-external-backhaul'),
+	'boot re-attaches the external wired-backhaul port');
 
 const uciDefaultsMode = fs.statSync(
 	path.join(lib.ROOT, 'root/etc/uci-defaults/luci-meshassistant')).mode;
