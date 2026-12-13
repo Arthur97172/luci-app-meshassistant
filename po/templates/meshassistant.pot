@@ -236,6 +236,12 @@ msgstr ""
 msgid "No neighbor nodes found."
 msgstr ""
 
+msgid "No wireless radio is available, so the mesh settings cannot be applied."
+msgstr ""
+
+msgid "No wireless radio was detected on this device. The mesh network cannot be configured or applied without at least one wireless radio interface."
+msgstr ""
+
 msgid "Node"
 msgstr ""
 

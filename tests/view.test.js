@@ -3753,6 +3753,73 @@ async function run() {
 			'the PHY mode selector is not gated on an absent MLO control');
 	}
 
+	{
+		/*
+		 * An x86 router has no wireless radio at all.  LuCI's Select and
+		 * Dropdown react to an empty choice list with
+		 * "TypeError: Cannot convert undefined or null to object", so the
+		 * radio options must not be built in that case.
+		 */
+		const t = loadView({
+			devices: [],
+			wirelessSections: []
+		});
+
+		await t.view.load();
+		await t.view.render();
+
+		const o = t.registry.options;
+
+		lib.eq(t.view.noRadios, true,
+			'a device without a wireless radio is flagged');
+		lib.eq(o.wifi_radio, undefined,
+			'no AP radio selector is built without a radio');
+		lib.eq(o.apRadio, undefined,
+			'no mesh radio selector is built without a radio');
+		lib.eq(o.ssid_mode, undefined,
+			'no SSID mode control is built without a radio');
+		lib.eq(o.mlo, undefined,
+			'no MLO control is built without a radio');
+		lib.ok(o.wired_backhaul != null,
+			'the rest of the setup form is still built');
+
+		/*
+		 * Any Select or Dropdown with an empty choice list hits the same
+		 * LuCI TypeError when the page renders, not just the two radio
+		 * selectors.
+		 */
+		for (const option of Object.values(o)) {
+			if (option.__kind !== 'ListValue' && option.__kind !== 'MultiValue')
+				continue;
+
+			lib.ok(option.values.length > 0,
+				'no empty choice list without a radio: ' + option.name);
+		}
+		lib.eq(o._no_wireless_radio.__kind, 'DummyValue',
+			'the missing radio is explained by a DummyValue');
+		lib.ok(o._no_wireless_radio.default.includes(
+			'No wireless radio was detected on this device.'),
+			'the notice explains why the radio settings are missing');
+		lib.eq(o._no_wireless_radio.rawhtml, true,
+			'the notice is rendered as HTML');
+
+		const before = t.registry.notifications.length;
+
+		await t.view.handleSaveApply({}, 'apply');
+
+		lib.eq(t.registry.saveApply, null,
+			'Save & Apply does not run without a wireless radio');
+		lib.eq(t.registry.notifications.length, before + 1,
+			'the refused apply reports why');
+		lib.ok(textOf(t.registry.notifications[before].children).includes(
+			'No wireless radio is available, so the mesh settings cannot be applied.'),
+			'the refused apply message names the missing radio');
+		lib.eq(t.registry.calls.filter(function(call) {
+			return call.command === '/etc/meshassistant/shell/meshassistant.sh' &&
+				call.args[0] === 'backup' && call.args[1] === 'create';
+		}).length, 0, 'the refused apply creates no backup');
+	}
+
 	lib.summary('view');
 }
 

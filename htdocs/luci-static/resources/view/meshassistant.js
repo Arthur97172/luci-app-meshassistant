@@ -1167,6 +1167,7 @@ function runScript(args) {
 return view.extend({
 	radios: [],
 	apRadios: [],
+	noRadios: false,
 	freqList: [],
 	countryList: [],
 	wiredPorts: [],
@@ -1222,6 +1223,16 @@ return view.extend({
 			 * with no band information is kept for older configurations.
 			 */
 			this.apRadios = this.radios;
+
+			/*
+			 * A device without any wireless radio (an x86 router, for
+			 * example) has no radio choices to offer.  LuCI's Select and
+			 * Dropdown render call Object.keys() on the transformed choice
+			 * list, which is null when the list is empty, so leaving a radio
+			 * option without choices would fail the page with
+			 * "TypeError: Cannot convert undefined or null to object".
+			 */
+			this.noRadios = this.radios.length === 0;
 
 			this.wiredPorts = wiredPortOptions(boardJson);
 
@@ -1289,6 +1300,19 @@ return view.extend({
 	handleSaveApply(ev, mode) {
 		const self = this;
 
+		/*
+		 * The setup script exits with "No radio specified in the config"
+		 * when the device has no wireless radio; the form already explains
+		 * why, so do not run an apply that cannot succeed.
+		 */
+		if (this.noRadios) {
+			ui.addNotification(null, E('p', [
+				_('No wireless radio is available, so the mesh settings cannot be applied.')
+			]), 'error');
+
+			return Promise.resolve();
+		}
+
 		return createAutoBackup().then(function() {
 			if (typeof self.refreshBackups === 'function')
 				self.refreshBackups();
@@ -1299,71 +1323,26 @@ return view.extend({
 		});
 	},
 
-	render() {
-		const statusEl = renderStatus(this.status, this.capabilities, this.dawnUnstable);
+	/*
+	 * Shown instead of the radio selectors when the device reports no
+	 * wireless radio, for example an x86 router without a wifi card.
+	 */
+	renderNoRadioNotice(s) {
+		const notice = s.taboption('setup', form.DummyValue, '_no_wireless_radio', '', '');
 
-		const m = new form.Map('meshassistant');
-		const s = m.section(form.TypedSection, 'meshassistant', _('Mesh Settings'));
+		notice.default = '<p class="meshassistant-note">%s</p>'.format(
+			_('No wireless radio was detected on this device. The mesh network cannot be configured or applied without at least one wireless radio interface.'));
+		notice.rawhtml = true;
+	},
 
-		s.anonymous = true;
-		s.addremove = false;
-
-		s.tab('setup', _('Basic Setup'));
-		s.tab('spectrum', _('Spectrum Settings'));
-		s.tab('apmode', _('AP Mode'));
-		s.tab('advanced', _('Advanced Settings'));
-
-		/* Hides every MLO control, and its dependencies, on a wifi stack that
-		 * cannot read the option. */
-		const mloAvailable = mloSupported(this.capabilities);
-
+	/*
+	 * The radio-dependent setup options.  They are kept apart from render()
+	 * so a device without a wireless radio can leave them out entirely: an
+	 * empty MultiValue or ListValue makes LuCI's Select and Dropdown render
+	 * call Object.keys() on a null choice list.
+	 */
+	renderRadioSetup(s, mloAvailable) {
 		let o;
-
-		o = s.taboption('setup', form.Flag, 'enabled', _('Enable Mesh Networking'), _('Toggle this switch to activate or deactivate the Mesh Network on this device according to the settings specified in this configuration.'));
-		o.default = '0';
-
-		o = s.taboption('setup', form.ListValue, 'role', _('Mesh Mode'), _('Choose whether this device is a Server, Client, or Node in the mesh network.'));
-		o.value('server', _('Server'));
-		o.value('off', _('Node'));
-		o.value('client', _('Client'));
-		o.default = 'server';
-		/*
-		 * LuCI drops options whose value equals the form default, so the
-		 * default "Server" would never reach UCI.  The script needs the
-		 * literal role, so keep writing it.
-		 */
-		o.rmempty = false;
-
-		o = s.taboption('setup', form.Flag, 'server_dhcp', _('Server Provides DHCP'), _('Keep this enabled when the Mesh server is the only gateway and should provide DHCP and IPv6 RA for the LAN. Disable it when another router on the LAN already provides DHCP: the server then keeps the gateway and DNS role but stops its own DHCP/RA server.'));
-		o.default = '1';
-		o.depends('role', 'server');
-
-		o = s.taboption('setup', form.Value, 'dhcp_dns', _('DHCP DNS Server'), _('The DNS server that DHCP clients receive as DHCP option 6. Leave it empty to let dnsmasq advertise this router.'));
-		o.default = '';
-		o.datatype = 'ip4addr';
-		o.rmempty = true;
-		o.depends('server_dhcp', '1');
-
-		o = s.taboption('setup', form.Value, 'wifi_id', _('WiFi Network SSID'), _('SSID for the regular WiFi network. This SSID is also used by the MLO access point and by radios without their own SSID.'));
-		o.default = 'meshassistant_AC';
-		/*
-		 * With separate SSIDs this field only remains a fallback for radios
-		 * without their own SSID, so hide it unless the shared SSID is the
-		 * one actually configured.  MLO always uses the shared SSID.  The
-		 * radio list is comma-joined, so two or more entries match.  Without
-		 * MLO support the saved value is ignored by the apply script, so the
-		 * field must not stay hidden behind it.
-		 */
-		const sharedSsidDepends = {
-			ssid_mode: 'separate',
-			wifi_radio: /^[^,]+(?:,[^,]+)+$/,
-			'!reverse': true
-		};
-
-		if (mloAvailable)
-			sharedSsidDepends.mlo = '0';
-
-		o.depends(sharedSsidDepends);
 
 		o = s.taboption('setup', form.MultiValue, 'wifi_radio', _('Regular AP Radio'), _('Select one or more radios (2.4 GHz, 5 GHz and 6 GHz) for the regular WiFi access point. The SSID for each radio can be configured below.'));
 
@@ -1469,6 +1448,85 @@ return view.extend({
 		 * with "No radio specified in the config".  Keep writing it.
 		 */
 		o.rmempty = false;
+	},
+
+	render() {
+		const statusEl = renderStatus(this.status, this.capabilities, this.dawnUnstable);
+
+		const m = new form.Map('meshassistant');
+		const s = m.section(form.TypedSection, 'meshassistant', _('Mesh Settings'));
+
+		s.anonymous = true;
+		s.addremove = false;
+
+		s.tab('setup', _('Basic Setup'));
+		s.tab('spectrum', _('Spectrum Settings'));
+		s.tab('apmode', _('AP Mode'));
+		s.tab('advanced', _('Advanced Settings'));
+
+		/* Hides every MLO control, and its dependencies, on a wifi stack that
+		 * cannot read the option. */
+		const mloAvailable = mloSupported(this.capabilities);
+
+		let o;
+
+		o = s.taboption('setup', form.Flag, 'enabled', _('Enable Mesh Networking'), _('Toggle this switch to activate or deactivate the Mesh Network on this device according to the settings specified in this configuration.'));
+		o.default = '0';
+
+		o = s.taboption('setup', form.ListValue, 'role', _('Mesh Mode'), _('Choose whether this device is a Server, Client, or Node in the mesh network.'));
+		o.value('server', _('Server'));
+		o.value('off', _('Node'));
+		o.value('client', _('Client'));
+		o.default = 'server';
+		/*
+		 * LuCI drops options whose value equals the form default, so the
+		 * default "Server" would never reach UCI.  The script needs the
+		 * literal role, so keep writing it.
+		 */
+		o.rmempty = false;
+
+		o = s.taboption('setup', form.Flag, 'server_dhcp', _('Server Provides DHCP'), _('Keep this enabled when the Mesh server is the only gateway and should provide DHCP and IPv6 RA for the LAN. Disable it when another router on the LAN already provides DHCP: the server then keeps the gateway and DNS role but stops its own DHCP/RA server.'));
+		o.default = '1';
+		o.depends('role', 'server');
+
+		o = s.taboption('setup', form.Value, 'dhcp_dns', _('DHCP DNS Server'), _('The DNS server that DHCP clients receive as DHCP option 6. Leave it empty to let dnsmasq advertise this router.'));
+		o.default = '';
+		o.datatype = 'ip4addr';
+		o.rmempty = true;
+		o.depends('server_dhcp', '1');
+
+		o = s.taboption('setup', form.Value, 'wifi_id', _('WiFi Network SSID'), _('SSID for the regular WiFi network. This SSID is also used by the MLO access point and by radios without their own SSID.'));
+		o.default = 'meshassistant_AC';
+		/*
+		 * With separate SSIDs this field only remains a fallback for radios
+		 * without their own SSID, so hide it unless the shared SSID is the
+		 * one actually configured.  MLO always uses the shared SSID.  The
+		 * radio list is comma-joined, so two or more entries match.  Without
+		 * MLO support the saved value is ignored by the apply script, so the
+		 * field must not stay hidden behind it.
+		 */
+		const sharedSsidDepends = {
+			ssid_mode: 'separate',
+			wifi_radio: /^[^,]+(?:,[^,]+)+$/,
+			'!reverse': true
+		};
+
+		if (mloAvailable)
+			sharedSsidDepends.mlo = '0';
+
+		o.depends(sharedSsidDepends);
+
+		/*
+		 * Without a wireless radio there are no choices for the radio
+		 * selects.  LuCI's Select and Dropdown render call Object.keys() on
+		 * the transformed choice list, which is null when it is empty, so an
+		 * unpopulated wifi_radio or apRadio would fail the page with
+		 * "TypeError: Cannot convert undefined or null to object".
+		 */
+		if (this.noRadios)
+			this.renderNoRadioNotice(s);
+		else
+			this.renderRadioSetup(s, mloAvailable);
 
 		o = s.taboption('setup', form.ListValue, 'wired_backhaul', _('Wired Backhaul Port'), _('Select the Ethernet port cabled to another Mesh device. The port is dedicated to wired backhaul and removed from the LAN bridge. Wired is used while the cable is connected; the Mesh radio is used when it is not. Choose None for wireless-only backhaul.'));
 		o.value('none', _('None (wireless backhaul only)'));

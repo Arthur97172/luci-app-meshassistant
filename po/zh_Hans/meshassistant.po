@@ -238,6 +238,12 @@ msgstr "暂无日志。"
 msgid "No neighbor nodes found."
 msgstr "未找到邻居节点。"
 
+msgid "No wireless radio is available, so the mesh settings cannot be applied."
+msgstr "没有可用的无线射频，无法应用 Mesh 设置。"
+
+msgid "No wireless radio was detected on this device. The mesh network cannot be configured or applied without at least one wireless radio interface."
+msgstr "未在此设备上检测到无线射频。至少需要一个无线射频接口，才能配置或应用 Mesh 网络。"
+
 msgid "Node"
 msgstr "节点"
 
