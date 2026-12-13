@@ -70,8 +70,8 @@ lib.eq(acl.write.uci, [ 'meshassistant' ], 'write UCI grant');
 
 const mk = lib.read('Makefile');
 
-lib.ok(/^PKG_VERSION:=3\.0\.0$/m.test(mk), 'version is 3.0.0');
-lib.ok(/^PKG_RELEASE:=4$/m.test(mk), 'release is 4');
+lib.ok(/^PKG_VERSION:=3\.0\.1$/m.test(mk), 'version is 3.0.1');
+lib.ok(/^PKG_RELEASE:=1$/m.test(mk), 'release is 1');
 lib.ok(/^define Package\/luci-app-meshassistant\/postrm$/m.test(mk),
 	'uninstall hook is defined');
 lib.ok(/^rm -f \/etc\/config\/meshassistant$/m.test(mk),
