@@ -3804,6 +3804,8 @@ async function run() {
 			'the notice is rendered as HTML');
 		lib.ok(o._no_wireless_radio.default.includes('meshassistant-no-radio'),
 			'the notice uses the standalone-warning style');
+		lib.ok(o._no_wireless_radio.default.includes('cbi-value-description'),
+			'the notice is rendered as a field description');
 
 		const before = t.registry.notifications.length;
 

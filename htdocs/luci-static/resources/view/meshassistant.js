@@ -1330,9 +1330,36 @@ return view.extend({
 	renderNoRadioNotice(s) {
 		const notice = s.taboption('setup', form.DummyValue, '_no_wireless_radio', '', '');
 
-		notice.default = '<p class="meshassistant-note meshassistant-no-radio">%s</p>'.format(
+		notice.default = '<div class="cbi-value-description meshassistant-note meshassistant-no-radio">%s</div>'.format(
 			_('No wireless radio was detected on this device. The mesh network cannot be configured or applied without at least one wireless radio interface.'));
 		notice.rawhtml = true;
+
+		/*
+		 * DummyValue renders its output directly in the row, without the
+		 * title and field columns of a regular option.  Give the row the
+		 * same structure as the reapply button below and mark the notice as
+		 * a field description, so every theme puts the box in the field
+		 * column and styles it like that warning.
+		 */
+		const renderNotice = notice.render;
+
+		notice.render = function() {
+			return renderNotice.apply(this, arguments).then(function(node) {
+				const output = node.querySelector('output');
+
+				if (!output)
+					return node;
+
+				const title = E('label', { 'class': 'cbi-value-title' });
+				const field = E('div', { 'class': 'cbi-value-field' });
+
+				node.insertBefore(title, output);
+				node.replaceChild(field, output);
+				field.appendChild(output);
+
+				return node;
+			});
+		};
 	},
 
 	/*

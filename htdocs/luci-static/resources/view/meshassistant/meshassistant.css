@@ -47,25 +47,29 @@
 }
 
 /*
- * The missing-radio notice is a paragraph of a DummyValue, so its output is
- * a shrink-wrapped flex item at the row edge, while the theme pads and
- * indents the paragraph with its `.cbi-section p` rule and gives it the
- * 2.4rem line height of the form rows.  That puts the amber box left of the
- * reapply-button warning below it, with a wider padding and a taller line
- * box.  Give the output the field column of the form rows and match that
- * warning's tight padding and line box.
+ * The missing-radio notice borrows the title/field structure of a regular
+ * option (see renderNoRadioNotice), so every theme puts the box in the same
+ * field column as the reapply-button warning.  The empty title only reserves
+ * that column; in a stacked layout it must not take a line of its own.
  */
-.cbi-value > output:has(> p.meshassistant-no-radio) {
-	flex: 1 1 0;
-	margin-inline-start: var(--form-label-width, 0px);
+.cbi-value:has(> .cbi-value-field > output > div.meshassistant-no-radio) > .cbi-value-title {
+	float: none;
+	line-height: 0;
+	padding-block: 0;
+	margin-block: 0;
 }
 
-.cbi-value > output > p.meshassistant-no-radio {
-	margin: 8px 0 16px;
+/*
+ * Match the reapply-button warning's tight padding.  The theme's own
+ * description rules still position the box and set its line box, including
+ * the Bootstrap help-icon gutter and Material's tighter line height.
+ */
+.cbi-value-field > output > div.meshassistant-no-radio {
+	margin-top: 8px;
+	margin-bottom: 16px;
 	padding: 8px 10px;
 	width: fit-content;
 	max-width: 100%;
-	line-height: 1.5;
 }
 
 @media (prefers-color-scheme: dark) {
