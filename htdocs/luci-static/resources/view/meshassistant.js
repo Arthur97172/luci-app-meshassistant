@@ -1330,7 +1330,7 @@ return view.extend({
 	renderNoRadioNotice(s) {
 		const notice = s.taboption('setup', form.DummyValue, '_no_wireless_radio', '', '');
 
-		notice.default = '<p class="meshassistant-note">%s</p>'.format(
+		notice.default = '<p class="meshassistant-note meshassistant-no-radio">%s</p>'.format(
 			_('No wireless radio was detected on this device. The mesh network cannot be configured or applied without at least one wireless radio interface.'));
 		notice.rawhtml = true;
 	},

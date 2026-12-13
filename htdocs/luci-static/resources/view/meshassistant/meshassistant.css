@@ -46,6 +46,22 @@
 	max-width: 100%;
 }
 
+/*
+ * The missing-radio notice is a paragraph of a DummyValue, so the theme
+ * pads and indents it with its `.cbi-section p` rule and gives it the 2.4rem
+ * line height of the form rows.  That makes the amber box narrower, wider
+ * padded and taller than the reapply-button warning below it.  Put the box
+ * in the field column and give it the same tight padding and line box as
+ * that warning.
+ */
+.cbi-value > output > p.meshassistant-no-radio {
+	margin: 8px 0 16px;
+	padding: 8px 10px;
+	width: fit-content;
+	max-width: 100%;
+	line-height: 1.5;
+}
+
 @media (prefers-color-scheme: dark) {
 	:root:not([data-argon-mode="light"]):not([data-darkmode="false"]) .meshassistant-note {
 		--note-fg: #fcd34d;

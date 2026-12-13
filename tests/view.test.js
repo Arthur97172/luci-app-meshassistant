@@ -3802,6 +3802,8 @@ async function run() {
 			'the notice explains why the radio settings are missing');
 		lib.eq(o._no_wireless_radio.rawhtml, true,
 			'the notice is rendered as HTML');
+		lib.ok(o._no_wireless_radio.default.includes('meshassistant-no-radio'),
+			'the notice uses the standalone-warning style');
 
 		const before = t.registry.notifications.length;
 
