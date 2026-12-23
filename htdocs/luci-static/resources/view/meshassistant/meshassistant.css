@@ -490,4 +490,43 @@ html.dark .meshassistant-state-standby {
 	.meshassistant-status-scroll .meshassistant-status-table.table > .tr > .meshassistant-cell-state::before {
 		content: none;
 	}
+
+	/*
+	 * The fixed column widths of the two roaming tables belong to the desktop
+	 * table layout.  In the phone card layout they would shrink each cell to
+	 * a narrow strip and wrap its text, so let the grid size the cells.
+	 */
+	.meshassistant-status-scroll .meshassistant-status-table.meshassistant-roaming-table.table > .tr > .td,
+	.meshassistant-status-scroll .meshassistant-status-table.meshassistant-diagnostics-table.table > .tr > .td {
+		width: auto;
+	}
+
+	/*
+	 * Roaming Activity: the interface and its frequency share the card's
+	 * header line, and the three counters sit in one row below it.  The
+	 * interface name and frequency are self-explanatory, so they go without
+	 * the small label printed above every other value.
+	 */
+	.meshassistant-status-scroll .meshassistant-status-table.meshassistant-roaming-table.table > .tr {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+
+	.meshassistant-status-scroll .meshassistant-roaming-table.table > .tr > .td:nth-child(1) {
+		grid-column: 1 / span 2;
+		grid-row: 1;
+		font-weight: 700;
+	}
+
+	.meshassistant-status-scroll .meshassistant-roaming-table.table > .tr > .td:nth-child(2) {
+		grid-column: 3;
+		grid-row: 1;
+		align-self: center;
+		justify-self: end;
+		text-align: end;
+	}
+
+	.meshassistant-status-scroll .meshassistant-roaming-table.table > .tr > .td:nth-child(1)::before,
+	.meshassistant-status-scroll .meshassistant-roaming-table.table > .tr > .td:nth-child(2)::before {
+		content: none;
+	}
 }

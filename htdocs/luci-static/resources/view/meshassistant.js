@@ -750,10 +750,10 @@ function renderDiagnostics(caps) {
 	for (const row of rows)
 		table.appendChild(E('div', { 'class': 'tr' }, [
 			statusCell(titles[0], row[0], 'meshassistant-cell-host'),
-			statusCell(titles[1], row[1]),
-			E('div', { 'class': 'td' }, [ '' ]),
-			E('div', { 'class': 'td' }, [ '' ]),
-			E('div', { 'class': 'td' }, [ '' ])
+			statusCell(titles[1], row[1], 'meshassistant-cell-state'),
+			E('div', { 'class': 'td meshassistant-empty' }, [ '' ]),
+			E('div', { 'class': 'td meshassistant-empty' }, [ '' ]),
+			E('div', { 'class': 'td meshassistant-empty' }, [ '' ])
 		]));
 
 	return E('div', { 'class': 'cbi-section' }, [

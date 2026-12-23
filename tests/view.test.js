@@ -3484,6 +3484,15 @@ async function run() {
 		const diagnostics = nodesByClass(root, 'meshassistant-diagnostics-table');
 
 		lib.eq(diagnostics.length, 1, 'one diagnostics table is rendered');
+
+		const diagFirstRow = diagnostics[0].querySelectorAll('.tr')[1].querySelectorAll('.td');
+
+		lib.ok(diagFirstRow[0].classList.contains('meshassistant-cell-host'),
+			'the diagnostics row starts with its item name');
+		lib.ok(diagFirstRow[1].classList.contains('meshassistant-cell-state'),
+			'the diagnostics status is marked as the row state');
+		lib.eq(diagFirstRow.slice(2).filter(c => c.classList.contains('meshassistant-empty')).length, 3,
+			'the three grid filler cells are marked empty for the phone layout');
 		lib.ok(textOf(diagnostics[0]).includes('802.11k'),
 			'the diagnostics table reports 802.11k');
 		lib.ok(textOf(diagnostics[0]).includes('802.11v'),
